@@ -18,6 +18,19 @@ import (
 
 const healthTimeout = time.Second
 
+var lanes = []string{"auth", "manager", "wallet", "tools"}
+
+func Lanes(cfg config.Config) map[string]string {
+	out := make(map[string]string, len(lanes))
+	if cfg.Dev {
+		return out
+	}
+	for _, lane := range lanes {
+		out[strings.ToLower(cfg.Host(lane))] = lane
+	}
+	return out
+}
+
 func Setup(app *fiber.App, cfg config.Config, store *db.Store, cl *clients.Clients) error {
 	validator, err := protovalidate.New()
 	if err != nil {

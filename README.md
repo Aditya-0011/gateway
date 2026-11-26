@@ -27,7 +27,7 @@ This section explains the technologies and physical layout of the gateway.
 - `middlewares/`: Custom Fiber HTTP interceptors
 - `routes/`: HTTP route definitions mapping to internal clients
 - `schema/`: Data validation and structuring schemas
-- `internal/`: Config loading, crypto helpers, and protobuf JSON encoding
+- `internal/`: Config loading, crypto helpers, protobuf JSON encoding, and Prometheus metrics
 - `main.go`: Gateway entrypoint and middleware orchestration
 - `go.mod`: Dependency management
 
@@ -98,6 +98,7 @@ Export these variables directly in your shell environment:
 | `DEVELOPMENT` | `true` serves all routes on any host, relaxes cookie `Secure` and uses localhost CORS defaults | No |
 | `BIND_ADDR` | Address to listen on. Defaults to `127.0.0.1` in production (HAProxy runs on the same host) and to all interfaces in development | No |
 | `PORT` | HTTP port (default `3000`) | No |
+| `METRICS_ADDR` | `host:port` of the separate plain-HTTP Prometheus `/metrics` listener (requests and latency by service lane and route pattern, rate-limit rejections by limiter, Redis errors, Go runtime and process metrics), scraped by the local Alloy. The main port never serves `/metrics`. Default `127.0.0.1:9300`; keep it on loopback, it has no authentication | No |
 
 ### Running the service
 

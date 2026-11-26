@@ -38,6 +38,7 @@ func Connect(ctx context.Context, uri string) (*Store, error) {
 	opt.MaintNotificationsConfig = &maintnotifications.Config{Mode: maintnotifications.ModeDisabled}
 
 	client := driver.NewClient(opt)
+	client.AddHook(errorHook{})
 
 	pingCtx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()

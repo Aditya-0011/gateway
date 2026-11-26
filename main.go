@@ -14,6 +14,7 @@ import (
 	"gateway/db"
 	"gateway/grpc/clients"
 	"gateway/internal/config"
+	"gateway/internal/metrics"
 	"gateway/middlewares"
 	"gateway/routes"
 
@@ -46,6 +47,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	metricsAddr, err := metrics.AddrFromEnv()
+	if err != nil {
+		return err
+	}
 
 	startCtx, cancel := context.WithTimeout(context.Background(), startupTimeout)
 	defer cancel()
@@ -63,8 +68,15 @@ func run() error {
 	}
 	defer serviceClients.Close()
 
+	stopMetrics, err := metrics.Start(metricsAddr)
+	if err != nil {
+		return err
+	}
+	defer stopMetrics()
+
 	app := fiber.New(fiberConfig(cfg))
 
+	app.Use(metrics.Middleware(routes.Lanes(cfg)))
 	app.Use(recoverer.New(recoverer.Config{
 		EnableStackTrace: true,
 		StackTraceHandler: func(c fiber.Ctx, r any) {

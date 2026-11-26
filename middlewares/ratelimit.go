@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gateway/db"
+	"gateway/internal/metrics"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -47,6 +48,7 @@ func (r RateLimit) Check(c fiber.Ctx, store *db.Store, subject string) error {
 	c.Set("X-RateLimit-Remaining", strconv.Itoa(res.Remaining))
 
 	if !res.Allowed {
+		metrics.RateLimited(r.Name)
 		c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(math.Ceil(res.RetryAfter.Seconds()))))
 		return fiber.NewError(fiber.StatusTooManyRequests, r.Message)
 	}
