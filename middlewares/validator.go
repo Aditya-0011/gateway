@@ -1,6 +1,7 @@
 package middlewares
 
 import (
+	"slices"
 	"strings"
 
 	"gateway/internal/wire"
@@ -76,7 +77,7 @@ func trimStrings(m protoreflect.Message) {
 					trimStrings(list.Get(i).Message())
 				}
 			}
-		case fd.Kind() == protoreflect.StringKind && !isSecretField(fd):
+		case fd.Kind() == protoreflect.StringKind && !isVerbatimField(fd):
 			if trimmed := strings.TrimSpace(v.String()); trimmed != v.String() {
 				updates = append(updates, update{fd, protoreflect.ValueOfString(trimmed)})
 			}
@@ -91,6 +92,8 @@ func trimStrings(m protoreflect.Message) {
 	}
 }
 
-func isSecretField(fd protoreflect.FieldDescriptor) bool {
-	return strings.HasSuffix(string(fd.Name()), "password")
+var verbatimFields = []protoreflect.Name{"content", "pattern", "delimiter"}
+
+func isVerbatimField(fd protoreflect.FieldDescriptor) bool {
+	return strings.HasSuffix(string(fd.Name()), "password") || slices.Contains(verbatimFields, fd.Name())
 }

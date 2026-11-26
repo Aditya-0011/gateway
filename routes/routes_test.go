@@ -88,7 +88,7 @@ func TestCORSLanes(t *testing.T) {
 	if err := store.CacheKeyOrigins(context.Background(), []string{portfolioOrigin}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{APIDomain: "api.example.com", AllowedOrigins: []string{"https://console.example.com"}}
+	cfg := config.Config{APIDomain: "api.example.com", AllowedOrigins: []string{"https://console.example.com", "https://tools.example.com"}}
 
 	app := fiber.New()
 	app.Use(CORS(cfg, store, nil))
@@ -108,6 +108,8 @@ func TestCORSLanes(t *testing.T) {
 		{"unknown origin on portfolio path", "manager.api.example.com", "/user/details", "https://evil.example", "", false},
 		{"first party origin", "auth.api.example.com", "/session", "https://console.example.com", "https://console.example.com", true},
 		{"first party on portfolio path", "manager.api.example.com", "/user/details", "https://console.example.com", "https://console.example.com", true},
+		{"first party on tools host", "tools.api.example.com", "/folio/list", "https://tools.example.com", "https://tools.example.com", true},
+		{"key origin on tools host", "tools.api.example.com", "/user/details", portfolioOrigin, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

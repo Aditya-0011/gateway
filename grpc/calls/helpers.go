@@ -37,6 +37,10 @@ func CallWithJSON[T proto.Message](c fiber.Ctx, action func(context.Context) (T,
 	return wire.Write(c, res)
 }
 
+func HTTPError(c fiber.Ctx, err error) error {
+	return toHTTPError(c, err)
+}
+
 func toHTTPError(c fiber.Ctx, err error) error {
 	st := status.Convert(err)
 	msg := st.Message()

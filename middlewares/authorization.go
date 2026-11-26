@@ -37,3 +37,12 @@ func RequireProject(slug string) fiber.Handler {
 		return c.Next()
 	}
 }
+
+func RequirePermission(permission string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if info, ok := authInfo(c); !ok || !info.HasPermission(permission) {
+			return fiber.NewError(fiber.StatusForbidden, "No access to this tool")
+		}
+		return c.Next()
+	}
+}

@@ -68,19 +68,6 @@ func (h *Handlers) SetUserProjects(c fiber.Ctx) error {
 	return wire.Write(c, res)
 }
 
-func (h *Handlers) DeleteUser(c fiber.Ctx) error {
-	req := c.Locals("req").(*auth.TargetUserRequest)
-
-	res, err := rpc.Call(c, func(ctx context.Context) (*auth.SimpleResponse, error) {
-		return h.client.DeleteUser(ctx, req)
-	})
-	if err != nil {
-		return err
-	}
-	h.warn(c, "revoking sessions of deleted user", h.store.RevokeUser(c.Context(), int(req.GetTargetUserId())))
-	return wire.Write(c, res)
-}
-
 func (h *Handlers) ListProjects(c fiber.Ctx) error {
 	req := c.Locals("req").(*auth.UserRequest)
 	return rpc.CallWithJSON(c, func(ctx context.Context) (*auth.ProjectsResponse, error) {

@@ -5,6 +5,7 @@ import (
 
 	"gateway/db"
 	calls "gateway/grpc/calls/auth"
+	"gateway/grpc/calls/purge"
 	"gateway/grpc/clients"
 	"gateway/middlewares"
 
@@ -23,6 +24,8 @@ func get(r fiber.Router, path string, ch chain) { register(r, fiber.MethodGet, p
 
 func post(r fiber.Router, path string, ch chain) { register(r, fiber.MethodPost, path, ch) }
 
+func query(r fiber.Router, path string, ch chain) { register(r, fiber.MethodQuery, path, ch) }
+
 func register(r fiber.Router, method, path string, ch chain) {
 	rest := make([]any, len(ch)-1)
 	for i, h := range ch[1:] {
@@ -34,6 +37,7 @@ func register(r fiber.Router, method, path string, ch chain) {
 func authRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, cookie middlewares.SessionCookie,
 	authn *middlewares.Authenticator, credentialLimit fiber.Handler, v protovalidate.Validator) {
 	h := calls.New(store, cl.Auth, cookie)
+	p := purge.New(store, cl.Auth, purge.Services(cl))
 
 	limited := chain{credentialLimit}
 	pending := chain{authn.AllowPendingPassword(), middlewares.RequireSession()}
@@ -66,7 +70,9 @@ func authRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, cookie mid
 	post(r, "/admin/users/reset-password", admin.then(middlewares.Validate[*auth.TargetUserRequest](v), h.ResetUserPassword))
 	post(r, "/admin/users/status", admin.then(middlewares.Validate[*auth.SetUserStatusRequest](v), h.SetUserStatus))
 	post(r, "/admin/users/projects", admin.then(middlewares.Validate[*auth.SetUserProjectsRequest](v), h.SetUserProjects))
-	post(r, "/admin/users/delete", admin.then(middlewares.Validate[*auth.TargetUserRequest](v), h.DeleteUser))
+	post(r, "/admin/users/delete", admin.then(middlewares.Validate[*auth.TargetUserRequest](v), p.DeleteUser))
+	get(r, "/admin/orphans", admin.then(middlewares.Validate[*auth.UserRequest](v), p.Orphans))
+	post(r, "/admin/orphans/purge", admin.then(p.PurgeOrphan))
 
 	get(r, "/admin/projects", admin.then(middlewares.Validate[*auth.UserRequest](v), h.ListProjects))
 	post(r, "/admin/projects/add", admin.then(middlewares.Validate[*auth.SaveProjectRequest](v), h.CreateProject))

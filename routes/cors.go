@@ -27,7 +27,7 @@ func CORS(cfg config.Config, store *db.Store, authClient auth.AuthServiceClient)
 		AllowOrigins:     cfg.AllowedOrigins,
 		AllowMethods:     []string{fiber.MethodGet, fiber.MethodPost, fiber.MethodQuery},
 		AllowHeaders:     []string{fiber.HeaderContentType},
-		ExposeHeaders:    []string{fiber.HeaderContentDisposition},
+		ExposeHeaders:    []string{fiber.HeaderContentDisposition, fiber.HeaderRetryAfter},
 		AllowCredentials: true,
 		MaxAge:           3600,
 	})

@@ -1,6 +1,7 @@
 package middlewares
 
 import (
+	"errors"
 	"log/slog"
 	"time"
 
@@ -15,6 +16,12 @@ func Logger() fiber.Handler {
 
 		duration := time.Since(start)
 		code := c.Response().StatusCode()
+		if err != nil {
+			code = fiber.StatusInternalServerError
+			if fiberErr, ok := errors.AsType[*fiber.Error](err); ok {
+				code = fiberErr.Code
+			}
+		}
 
 		var level slog.Level
 		switch {

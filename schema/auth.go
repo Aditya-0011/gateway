@@ -12,6 +12,7 @@ type Identity struct {
 	Role               int      `json:"role"`
 	MustChangePassword bool     `json:"must_change_password"`
 	Projects           []string `json:"projects"`
+	Permissions        []string `json:"permissions"`
 }
 
 func IdentityFrom(id *auth.Identity) Identity {
@@ -19,12 +20,17 @@ func IdentityFrom(id *auth.Identity) Identity {
 	if projects == nil {
 		projects = []string{}
 	}
+	permissions := id.GetPermissions()
+	if permissions == nil {
+		permissions = []string{}
+	}
 	return Identity{
 		UserID:             int(id.GetUserId()),
 		Email:              id.GetEmail(),
 		Role:               int(id.GetRole()),
 		MustChangePassword: id.GetMustChangePassword(),
 		Projects:           projects,
+		Permissions:        permissions,
 	}
 }
 
@@ -32,6 +38,10 @@ func (i Identity) IsAdmin() bool { return i.Role == int(auth.Role_ROLE_ADMIN) }
 
 func (i Identity) CanAccess(project string) bool {
 	return i.IsAdmin() || slices.Contains(i.Projects, project)
+}
+
+func (i Identity) HasPermission(permission string) bool {
+	return i.IsAdmin() || slices.Contains(i.Permissions, permission)
 }
 
 type APIKeyIdentity struct {

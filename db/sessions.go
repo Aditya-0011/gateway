@@ -1,9 +1,10 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
@@ -177,7 +178,7 @@ func (s *Store) TouchSession(ctx context.Context, userID int, sid string) (Sessi
 	session := Session{UserID: userID, ID: sid, CreatedAt: time.Unix(created, 0)}
 	if res[1] != "" {
 		var identity schema.Identity
-		if err := sonic.UnmarshalString(res[1], &identity); err == nil && identity.UserID == userID {
+		if err := sonic.UnmarshalString(res[1], &identity); err == nil && identity.UserID == userID && identity.Permissions != nil {
 			session.Identity = &identity
 		}
 	}
@@ -275,7 +276,9 @@ func (s *Store) ListSessions(ctx context.Context, userID int, currentSID string)
 			UserAgent:  f[4],
 		})
 	}
-	sort.Slice(sessions, func(i, j int) bool { return sessions[i].LastSeenAt > sessions[j].LastSeenAt })
+	slices.SortFunc(sessions, func(a, b schema.SessionInfo) int {
+		return cmp.Compare(b.LastSeenAt, a.LastSeenAt)
+	})
 	return sessions, nil
 }
 

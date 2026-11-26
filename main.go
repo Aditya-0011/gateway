@@ -111,7 +111,7 @@ func fiberConfig(cfg config.Config) fiber.Config {
 		JSONEncoder:       sonic.Marshal,
 		JSONDecoder:       sonic.Unmarshal,
 		ReduceMemoryUsage: true,
-		BodyLimit:         1 << 20,
+		BodyLimit:         5 << 19,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,

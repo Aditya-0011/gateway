@@ -51,3 +51,45 @@ func TestRevokeUserDropsSessionsAndAPIKey(t *testing.T) {
 		t.Fatalf("authz or api key pointer left behind: n = %d, err = %v", n, err)
 	}
 }
+
+func TestCachedIdentityWithoutPermissionsIsRefetched(t *testing.T) {
+	url := os.Getenv("GATEWAY_TEST_REDIS_URL")
+	if url == "" {
+		t.Skip("GATEWAY_TEST_REDIS_URL is not set")
+	}
+	ctx := context.Background()
+	store, err := Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	userID := 1_000_000 + rand.IntN(1_000_000_000)
+	_, sid, err := store.CreateSession(ctx, userID, SessionMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.CacheIdentity(ctx, schema.Identity{UserID: userID, Projects: []string{"tools"}}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.TouchSession(ctx, userID, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Identity != nil {
+		t.Fatal("identity cached before permissions existed must be refetched")
+	}
+
+	if err := store.CacheIdentity(ctx, schema.Identity{UserID: userID, Projects: []string{"tools"}, Permissions: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	session, err = store.TouchSession(ctx, userID, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Identity == nil || session.Identity.Permissions == nil {
+		t.Fatal("identity with an empty permission list should come from the cache")
+	}
+	_ = store.RevokeUser(ctx, userID)
+}

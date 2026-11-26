@@ -9,6 +9,7 @@ import (
 	"github.com/Aditya-0011/common/contracts/go/auth"
 	"github.com/Aditya-0011/common/contracts/go/grpcx"
 	"github.com/Aditya-0011/common/contracts/go/manager"
+	"github.com/Aditya-0011/common/contracts/go/tools"
 	"github.com/Aditya-0011/common/contracts/go/wallet"
 	"google.golang.org/grpc"
 )
@@ -21,6 +22,11 @@ type Clients struct {
 	ManagerPortfolio manager.PortfolioServiceClient
 	WalletUser       wallet.UserServiceClient
 	WalletFinance    wallet.FinanceServiceClient
+	ToolsFolio       tools.FolioServiceClient
+	ToolsStencil     tools.StencilServiceClient
+	ManagerData      manager.UserDataServiceClient
+	WalletData       wallet.UserDataServiceClient
+	ToolsData        tools.UserDataServiceClient
 }
 
 func New(cfg config.Config) (*Clients, error) {
@@ -47,12 +53,21 @@ func New(cfg config.Config) (*Clients, error) {
 	if err != nil {
 		return nil, errors.Join(err, c.Close())
 	}
+	toolsConn, err := dial("tools", cfg.ToolsService)
+	if err != nil {
+		return nil, errors.Join(err, c.Close())
+	}
 
 	c.Auth = auth.NewAuthServiceClient(authConn)
 	c.ManagerUser = manager.NewUserServiceClient(managerConn)
 	c.ManagerPortfolio = manager.NewPortfolioServiceClient(managerConn)
 	c.WalletUser = wallet.NewUserServiceClient(walletConn)
 	c.WalletFinance = wallet.NewFinanceServiceClient(walletConn)
+	c.ToolsFolio = tools.NewFolioServiceClient(toolsConn)
+	c.ToolsStencil = tools.NewStencilServiceClient(toolsConn)
+	c.ManagerData = manager.NewUserDataServiceClient(managerConn)
+	c.WalletData = wallet.NewUserDataServiceClient(walletConn)
+	c.ToolsData = tools.NewUserDataServiceClient(toolsConn)
 	return c, nil
 }
 

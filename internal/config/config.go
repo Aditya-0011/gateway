@@ -27,6 +27,7 @@ type Config struct {
 	AuthService    grpcx.ClientConfig
 	ManagerService grpcx.ClientConfig
 	WalletService  grpcx.ClientConfig
+	ToolsService   grpcx.ClientConfig
 }
 
 func Load() (Config, error) {
@@ -85,6 +86,7 @@ func Load() (Config, error) {
 	cfg.AuthService = service("AUTH_SERVICE_ADDR")
 	cfg.ManagerService = service("MANAGER_SERVICE_ADDR")
 	cfg.WalletService = service("WALLET_SERVICE_ADDR")
+	cfg.ToolsService = service("TOOLS_SERVICE_ADDR")
 
 	return cfg, errors.Join(errs...)
 }
@@ -102,7 +104,7 @@ func envOr(key, fallback string) string {
 
 func splitList(raw string) []string {
 	var out []string
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		if p := strings.TrimSpace(part); p != "" {
 			out = append(out, p)
 		}
