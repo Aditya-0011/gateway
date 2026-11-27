@@ -164,11 +164,7 @@ func (a *Authenticator) validateKey(c fiber.Ctx, key, hash string) (schema.APIKe
 		return schema.APIKeyIdentity{}, fiber.NewError(fiber.StatusServiceUnavailable, "Auth service unavailable")
 	}
 
-	origins := res.GetOrigins()
-	if origins == nil {
-		origins = []string{}
-	}
-	identity := schema.APIKeyIdentity{Identity: schema.IdentityFrom(res.GetIdentity()), Origins: origins}
+	identity := schema.APIKeyIdentityFrom(res.GetIdentity(), res.GetOrigins())
 	if err := a.store.CacheAPIKey(c.Context(), hash, identity); err != nil {
 		slog.LogAttrs(c.Context(), slog.LevelWarn, "caching api key", slog.Any("error", err))
 	}

@@ -49,6 +49,28 @@ type APIKeyIdentity struct {
 	Origins []string `json:"origins"`
 }
 
+const APIKeyProject = "manager"
+
+func APIKeyIdentityFrom(id *auth.Identity, origins []string) APIKeyIdentity {
+	if origins == nil {
+		origins = []string{}
+	}
+	full := IdentityFrom(id)
+	projects := []string{}
+	if full.CanAccess(APIKeyProject) {
+		projects = []string{APIKeyProject}
+	}
+	return APIKeyIdentity{
+		Identity: Identity{
+			UserID:      full.UserID,
+			Role:        int(auth.Role_ROLE_TENANT),
+			Projects:    projects,
+			Permissions: []string{},
+		},
+		Origins: origins,
+	}
+}
+
 type AuthInfo struct {
 	Identity
 	SessionID  string
