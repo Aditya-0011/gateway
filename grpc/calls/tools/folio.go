@@ -100,3 +100,73 @@ func (h *FolioCallsParams) SetNoteQuota(c fiber.Ctx) error {
 		return h.client.SetNoteQuota(ctx, req)
 	})
 }
+
+func (h *FolioCallsParams) GetNoteVault(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.SimpleRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.GetNoteVaultResponse, error) {
+		return h.client.GetNoteVault(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) SetupNoteVault(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.SetupNoteVaultRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.SimpleResponse, error) {
+		return h.client.SetupNoteVault(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) UpdateNoteVault(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.UpdateNoteVaultRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.SimpleResponse, error) {
+		return h.client.UpdateNoteVault(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) ResetNoteVault(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.SimpleRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.SimpleResponse, error) {
+		return h.client.ResetNoteVault(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) PublishNote(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.PublishNoteRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.PublishNoteResponse, error) {
+		return h.client.PublishNote(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) UnpublishNote(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.UnpublishNoteRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.SimpleResponse, error) {
+		return h.client.UnpublishNote(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) ListPublished(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.SimpleRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.ListPublishedResponse, error) {
+		return h.client.ListPublished(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) AdminListPublished(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.TargetPublishedRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.ListPublishedResponse, error) {
+		return h.client.AdminListPublished(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) AdminListAllPublished(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.SimpleRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.ListAllPublishedResponse, error) {
+		return h.client.AdminListAllPublished(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) AdminUnpublishNote(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.AdminUnpublishRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.SimpleResponse, error) {
+		return h.client.AdminUnpublishNote(ctx, req)
+	})
+}

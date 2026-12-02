@@ -16,7 +16,7 @@ This section explains the technologies and physical layout of the gateway.
 
 - **Framework**: `github.com/gofiber/fiber/v3` for HTTP routing
 - **Middlewares**: panic recovery, CORS, security headers, rate limiting, authentication with an Origin check for cookie sessions, and request validation
-- **Storage**: Connects to Redis for cookie sessions (`session:{u<id>}:<sid>`, 15-minute idle timeout, 12-hour maximum lifetime), cached identities (`session:{u<id>}:authz`, 10 minutes), cached API keys (`apikey:<hash>`, 5 minutes), the set of users with cached entries (`authz:users`, 15 minutes, refreshed on every write), API key origins (`cors:key-origins`, 5 minutes), and the sliding-window rate limiter (`ratelimit:*`)
+- **Storage**: Connects to Redis for cookie sessions (`session:{u<id>}:<sid>`, 15-minute idle timeout, 12-hour maximum lifetime), cached identities (`session:{u<id>}:authz`, 10 minutes), cached API keys (`apikey:<hash>`, 5 minutes; least privilege: only the user id, a tenant role, the `manager` project when the owner can open it, and the key's origins, never the email, permissions or administrator role), the set of users with cached entries (`authz:users`, 15 minutes, refreshed on every write), API key origins (`cors:key-origins`, 5 minutes), and the sliding-window rate limiter (`ratelimit:*`)
 - **gRPC clients**: Maintains persistent connections to internal services
 - **Logging**: Idiomatic structured logging via `log/slog`
 
@@ -41,7 +41,7 @@ This section outlines the capabilities of the gateway.
   - API-key requests skip the IP bucket and count against their key owner instead: 600 per minute. A key that is not cached yet costs an auth-service lookup, so lookups are also capped at 30 per minute per client IP.
   - `/login` and `/reset-password`: 5 per minute per IP, plus 10 per 15 minutes per account (keyed by the SHA-256 of the lower-cased email). Other credential routes keep the per-IP limit.
   - `POST /message/add`: 5 per hour per visitor and 100 per hour per key owner.
-  - Tools: Folio routes 120 per minute and Stencil routes 60 per minute per user, on top of the per-IP limit.
+  - Tools: Folio routes 120 per minute and Stencil routes 60 per minute per user, on top of the per-IP limit. `POST /folio/publish` is also limited to 30 per hour per user (limiter `folio-publish`).
   - `POST /chat/allow` lets the Portfolio check its chat limits: 30 questions per visitor and 300 per key owner, each per hour.
   - The visitor is the client IP (IPv6 grouped by /64). A portfolio server can pass the real visitor in `X-Visitor-IP`, but the gateway honours it only for a server-only key (one with no origins) on a request without an `Origin` header.
 - **Security middlewares**: Uses strict CORS policies.
@@ -61,7 +61,7 @@ The gateway implements a unified REST interface that orchestrates interactions f
 - **Auth routes**: Login, first login, logout, session check and revocation, password change, recovery codes, password reset, admin user and project management (`/admin/*`), cross-service user deletion and the orphaned-data report (below), and API key management (`/key`, `/rotate-key`, `/key/revoke`, `/key/origins`)
 - **Portfolio routes**: Endpoints for managing user profiles, experiences, projects, messages, and technologies, plus the chatbot's model list (`/chat/models`) and visitor limit check (`/chat/allow`)
 - **Wallet routes**: Endpoints for managing financial transactions and balances
-- **Tools routes** (`tools.<API_DOMAIN>`, session only, `tools` project access): Folio notes (`/folio/*`, needs `tools.folio`), Stencil patterns (`/stencil/*`, needs `tools.stencil`), and the administrator's note quotas (`/admin/folio/quota`, `/admin/folio/quota/edit`)
+- **Tools routes** (`tools.<API_DOMAIN>`, session only, `tools` project access): Folio notes (`/folio/*`, needs `tools.folio`; includes the encrypted-notes vault: `GET /folio/vault` answers `{"vault": {...}}` or `{}`, and `POST /folio/vault/setup`, `/folio/vault/update` and `/folio/vault/reset`; and publishing: `POST /folio/publish` `{"id"}` answers `{"public_id", "url"}` and `POST /folio/unpublish` `{"id"}`, both also needing `tools.folio-publish`, and `GET /folio/published` answers `{"publishing_enabled", "notes": [{"id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}`), Stencil patterns (`/stencil/*`, needs `tools.stencil`), and the administrator's note quotas (`/admin/folio/quota`, `/admin/folio/quota/edit`, which also takes an optional `max_published`) and published notes (`QUERY /admin/folio/published` `{"target_user_id"}`, `GET /admin/folio/published/all` answers `{"publishing_enabled", "notes": [{"user_id", "id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}` for every user, newest first, `POST /admin/folio/unpublish` `{"target_user_id", "id"}`)
 - **User purge** (auth host, admin session only):
   - `POST /admin/users/delete` `{"target_user_id": N}` disables the user in Auth and revokes their sessions, API key and cached identity, then calls `PurgeUser` on Manager, Wallet and Tools in parallel. Only when all three succeed does it delete the Auth account and answer `{"message": "User deleted"}`. If any fail it answers `502` with `{"message": "...", "failed": ["wallet"]}` and the user stays disabled; repeating the request is safe and finishes the job. Deleting yourself or the administrator is refused with `400`. A user already gone from Auth still gets their service data purged.
   - `GET /admin/orphans` answers `{"services": [{"service": "manager", "user_ids": [5, 900]}, {"service": "wallet", "user_ids": [], "error": "..."}, ...]}`: per service, the sorted ids that hold data but have no Auth account. A service that can't be reached gets `error` instead of failing the whole report.
@@ -80,7 +80,7 @@ This section explains how to run the gateway locally.
 
 ### Configuration
 
-Export these variables directly in your shell environment:
+Export these variables directly in your shell environment (see `.env.sample`; production passes the same keys with `--env-file`):
 
 | Variable | Description | Required |
 | :--- | :--- | :---: |
@@ -117,4 +117,4 @@ air
 
 ## Deployment
 
-The service is containerized and leverages a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`) for builds and deployment with Podman to the edge box, where HAProxy terminates TLS in front of it.
+The service is containerized and leverages a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`) for builds and deployment with Podman to the edge box, where HAProxy terminates TLS in front of it. The container runs with `--restart always`, so the rootless `podman-restart` user service (with linger enabled, see `DEPLOYMENT.md`) brings it back after a reboot.
