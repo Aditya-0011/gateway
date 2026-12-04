@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	buf.build/go/protovalidate v1.4.1
-	github.com/Aditya-0011/common/contracts/go v0.0.0-20261202045800-dbebebda4081
+	github.com/Aditya-0011/common/contracts/go v0.0.0-20261204061510-7c889e50779b
 	github.com/bytedance/sonic v1.15.5
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/prometheus/client_golang v1.25.0
@@ -51,7 +51,7 @@ require (
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	google.golang.org/genproto v0.0.0-20261201194521-28d205f37f71 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261201194521-28d205f37f71 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261201194521-28d205f37f71 // indirect
+	google.golang.org/genproto v0.0.0-20261202194610-22e8acf14972 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 )
