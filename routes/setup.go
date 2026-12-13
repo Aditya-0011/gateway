@@ -11,6 +11,7 @@ import (
 	"gateway/internal/config"
 	"gateway/internal/crypto"
 	"gateway/middlewares"
+	"gateway/oauth"
 
 	"buf.build/go/protovalidate"
 	"github.com/gofiber/fiber/v3"
@@ -40,6 +41,8 @@ func Setup(app *fiber.App, cfg config.Config, store *db.Store, cl *clients.Clien
 	cookie := middlewares.NewSessionCookie(cfg.APIDomain, !cfg.Dev)
 	authn := middlewares.NewAuthenticator(store, cl.Auth, cookie, cfg.AllowedOrigins)
 
+	authz := oauth.New(oauth.Config{Issuer: cfg.ToolsURL(), ResourcePath: mcpPath, ConsoleURL: cfg.ConsoleURL}, store, cl.Auth, validator)
+
 	host := func(service string) fiber.Router {
 		if cfg.Dev {
 			return app
@@ -47,10 +50,12 @@ func Setup(app *fiber.App, cfg config.Config, store *db.Store, cl *clients.Clien
 		return app.Domain(cfg.Host(service))
 	}
 
-	authRoutes(host("auth"), store, cl, cookie, authn, credentialLimiter(store), validator)
+	authRoutes(host("auth"), store, cl, cookie, authn, authz, credentialLimiter(store), validator)
 	managerRoutes(host("manager"), store, cl, authn.Required(), middlewares.RequireProject("manager"), validator)
 	walletRoutes(host("wallet"), cl, authn.Required(), middlewares.RequireProject("wallet"), validator)
-	toolsRoutes(host("tools"), store, cl, authn.Required(), authn.AccessToken(), middlewares.RequireProject("tools"), validator)
+	toolsRoutes(host("tools"), store, cl, authn.Required(), authn.AccessToken(authz.ResourceMetadataURL()), middlewares.RequireProject("tools"), validator)
+
+	oauthRoutes(host("tools"), store, authz)
 
 	app.Use(notFoundHandler)
 	return nil

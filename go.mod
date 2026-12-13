@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	buf.build/go/protovalidate v1.4.1
-	github.com/Aditya-0011/common/contracts/go v0.0.0-20261213084441-2a86e07c15e6
+	github.com/Aditya-0011/common/contracts/go v0.0.0-20261213100956-e84cce1c238e
 	github.com/bytedance/sonic v1.16.0
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1

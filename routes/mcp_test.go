@@ -455,7 +455,7 @@ func TestMCPAuthentication(t *testing.T) {
 			if res.StatusCode != tt.want {
 				t.Fatalf("status = %d, want %d", res.StatusCode, tt.want)
 			}
-			if tt.want == http.StatusUnauthorized && res.Header.Get("WWW-Authenticate") != "Bearer" {
+			if tt.want == http.StatusUnauthorized && !strings.HasPrefix(res.Header.Get("WWW-Authenticate"), `Bearer resource_metadata="`) {
 				t.Fatal("missing WWW-Authenticate header")
 			}
 		})

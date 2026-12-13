@@ -26,6 +26,7 @@ This section explains the technologies and physical layout of the gateway.
 - `grpc/`: Setup and clients for communicating with backend gRPC services
 - `mcpserver/`: MCP server and tools for Folio notes
 - `middlewares/`: Custom Fiber HTTP interceptors
+- `oauth/`: OAuth 2.1 sign-in for MCP clients
 - `routes/`: HTTP route definitions mapping to internal clients
 - `schema/`: Data validation and structuring schemas
 - `internal/`: Config loading, crypto helpers, protobuf JSON encoding, and Prometheus metrics
@@ -41,16 +42,17 @@ This section outlines the capabilities of the gateway.
   - Session and anonymous requests: 60 per minute per client IP. `/mcp` has its own limit instead (see [MCP](#mcp)).
   - API-key requests skip the IP bucket and count against their key owner instead: 600 per minute. A key that is not cached yet costs an auth-service lookup, so lookups are also capped at 30 per minute per client IP.
   - `/login` and `/reset-password`: 5 per minute per IP, plus 10 per 15 minutes per account (keyed by the SHA-256 of the lower-cased email). Other credential routes keep the per-IP limit.
+  - OAuth: `/oauth/register` 20 per hour and `/oauth/authorize` 20 per minute, both per client IP and on top of the per-IP limit.
   - `POST /message/add`: 5 per hour per visitor and 100 per hour per key owner.
   - Tools: Folio routes 120 per minute and Stencil routes 60 per minute per user, on top of the per-IP limit. `POST /folio/publish` is also limited to 30 per hour per user (limiter `folio-publish`).
   - `POST /chat/allow` lets the Portfolio check its chat limits: 30 questions per visitor and 300 per key owner, each per hour.
   - The visitor is the client IP (IPv6 grouped by /64). A portfolio server can pass the real visitor in `X-Visitor-IP`, but the gateway honours it only for a server-only key (one with no origins) on a request without an `Origin` header.
 - **Security middlewares**: Uses strict CORS policies.
-- **Perimeter security**: Cookie sessions (backed by Redis, `__Secure-session` scoped to `API_DOMAIN`) for the UIs, per-user API keys for portfolios, and personal access tokens for `/mcp`. An `X-API-KEY` header always takes the key path and never falls back to the cookie. Keys only reach Manager's portfolio routes (`/user/details`, `/technology/list`, `/project/list`, `/experience/list`, `/message/add` and `/chat/allow`); every other route except `/mcp` requires a session. Disabling or deleting a user also drops their cached API key, so the key stops working at once. Ending a session deletes `session:{u<id>}:authz` only when it was the user's last live session, so other devices keep it.
+- **Perimeter security**: Cookie sessions (backed by Redis, `__Secure-session` scoped to `API_DOMAIN`) for the UIs, per-user API keys for portfolios, and access tokens (personal or issued through OAuth) for `/mcp`. An `X-API-KEY` header always takes the key path and never falls back to the cookie. Keys only reach Manager's portfolio routes (`/user/details`, `/technology/list`, `/project/list`, `/experience/list`, `/message/add` and `/chat/allow`); every other route except `/mcp` requires a session. Disabling or deleting a user also drops their cached API key, so the key stops working at once. Ending a session deletes `session:{u<id>}:authz` only when it was the user's last live session, so other devices keep it.
 - **Two CORS lanes**: `CORS_ALLOWED_ORIGINS` (first-party UIs) get credentialed CORS. Any other origin is considered only on the portfolio routes of the Manager host, without credentials, if some key lists it (per-key origins live in the database and are cached in the Redis set `cors:key-origins`, rebuilt from the auth service); the request is then rejected unless the presented key lists that origin. A third-party page therefore never receives a cookie-backed response.
 - **Request validation**: Rejects malformed REST payloads early using custom middleware. Request strings are trimmed, except fields ending in `password` and fields named `content`, `pattern` or `delimiter`, which arrive verbatim.
 - **Per-tool permissions**: The session identity carries `permissions` (`<project>.<permission>`, for example `tools.folio`). `RequirePermission` guards routes by permission; the administrator passes every check. Cached identities written before permissions existed are refetched.
-- **MCP endpoint**: `POST /mcp` on the Tools host lets AI clients work with Folio notes over MCP (Streamable HTTP, stateless, built with the official `github.com/modelcontextprotocol/go-sdk`). See [MCP](#mcp) below.
+- **MCP endpoint**: `POST /mcp` on the Tools host lets AI clients work with Folio notes over MCP (Streamable HTTP, stateless, built with the official `github.com/modelcontextprotocol/go-sdk`). Clients sign in through OAuth or use a personal access token. See [MCP](#mcp) below.
 - **gRPC proxying**: Translates REST payloads to internal gRPC contracts.
 - **Health check**: `GET /healthz` returns `200` when Redis answers a ping within one second, otherwise `503`. It answers only the exact path `/healthz` (other spellings such as `/healthz/` or `/HEALTHZ` get the normal 404), skips logging and rate limiting, and HAProxy blocks it from the internet.
 - **Panic recovery**: A handler panic is logged with its stack trace and answered with `500`; the process keeps running.
@@ -60,7 +62,7 @@ This section outlines the capabilities of the gateway.
 
 `mcpserver/` serves Folio over the Model Context Protocol at `https://tools.<API_DOMAIN>/mcp`.
 
-- **Authentication**: `Authorization: Bearer mcp_…`, a personal access token created in Console > MCP Access. Every request is checked with Auth and nothing is cached, so revoking or editing a token applies to the next request. The token works on `/mcp` only, and `/mcp` accepts neither sessions nor API keys.
+- **Authentication**: `Authorization: Bearer mcp_…`, either a personal access token created in Console > MCP Access or an access token from the OAuth flow below. Every request is checked with Auth and nothing is cached, so revoking or editing a token applies to the next request. The token works on `/mcp` only, and `/mcp` accepts neither sessions nor API keys.
 - **Permissions**: A token carries any of `folio.read`, `folio.create`, `folio.edit`, `folio.organise` and `folio.publish`, and only the matching tools are registered for the request. The account's own `tools.folio` and `tools.folio-publish` permissions are required as well.
 - **Folder limit**: A token can be limited to chosen folders and their subfolders. Notes elsewhere answer "note not found".
 - **Encrypted notes**: Never listed, and refused by every tool.
@@ -68,19 +70,36 @@ This section outlines the capabilities of the gateway.
 - **Limits**: 120 requests per minute per IP before authentication (instead of the global limit), then the same per-user Folio and publish limits as the UI.
 - **Logs**: Each call logs the tool, user id, token id and duration. Note content and tokens are never logged.
 
+### OAuth for MCP clients
+
+Clients that support MCP authorization only need the server URL. The flow is OAuth 2.1: authorization code with PKCE (`S256`) and rotating refresh tokens. The tokens are random strings that Auth stores as hashes.
+
+| Path on `tools.<API_DOMAIN>` | Purpose |
+| :--- | :--- |
+| `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` | Resource metadata; a `401` from `/mcp` points to it |
+| `/.well-known/oauth-authorization-server` (also with `/mcp`) | Server metadata |
+| `POST /oauth/register` | Dynamic client registration (20 per hour per IP) |
+| `GET /oauth/authorize` | Checks the request and sends the browser to Console's `/connect` page |
+| `POST /oauth/token` | Exchanges a code or a refresh token |
+| `POST /oauth/revoke` | Ends the connection |
+
+- **Clients**: They can register themselves (with `none`, `client_secret_post` or `client_secret_basic`) or use a Client ID Metadata Document, an `https` URL used as the `client_id`. The gateway fetches that document from public addresses only, on port 443, without following redirects, and caches it for 10 minutes.
+- **Redirects**: `https`, app-specific schemes such as `cursor://`, and `http` on the local machine, where the port may differ from the registered one. Everything else must match exactly.
+- **Consent**: The user chooses permissions, folders and an expiry of at most a year in Console (`/connect/details`, `/connect/approve` and `/connect/deny` on the auth host, session only). A request waits in Redis for 10 minutes and can be answered once.
+
 ## API summary
 
 The gateway implements a unified REST interface that orchestrates interactions for the platform:
 
-- **Auth routes**: Login, first login, logout, session check and revocation, password change, recovery codes, password reset, admin user and project management (`/admin/*`), cross-service user deletion and the orphaned-data report (below), API key management (`/key`, `/rotate-key`, `/key/revoke`, `/key/origins`), and MCP access tokens (`/tokens`, `/tokens/add`, `/tokens/edit`, `/tokens/revoke`)
+- **Auth routes**: Login, first login, logout, session check and revocation, password change, recovery codes, password reset, admin user and project management (`/admin/*`), cross-service user deletion and the orphaned-data report (below), API key management (`/key`, `/rotate-key`, `/key/revoke`, `/key/origins`), MCP access tokens (`/tokens`, `/tokens/add`, `/tokens/edit`, `/tokens/revoke`), and the OAuth consent page (`/connect/details`, `/connect/approve`, `/connect/deny`)
 - **Portfolio routes**: Endpoints for managing user profiles, experiences, projects, messages, and technologies, plus the chatbot's model list (`/chat/models`) and visitor limit check (`/chat/allow`)
 - **Wallet routes**: Endpoints for managing financial transactions and balances
-- **Tools routes** (`tools.<API_DOMAIN>`, session only apart from `/mcp`, `tools` project access): Folio notes (`/folio/*`, needs `tools.folio`; includes the encrypted-notes vault: `GET /folio/vault` answers `{"vault": {...}}` or `{}`, and `POST /folio/vault/setup`, `/folio/vault/update` and `/folio/vault/reset`; and publishing: `POST /folio/publish` `{"id"}` answers `{"public_id", "url"}` and `POST /folio/unpublish` `{"id"}`, both also needing `tools.folio-publish`, and `GET /folio/published` answers `{"publishing_enabled", "notes": [{"id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}`), Stencil patterns (`/stencil/*`, needs `tools.stencil`), and the administrator's note quotas (`/admin/folio/quota`, `/admin/folio/quota/edit`, which also takes an optional `max_published`) and published notes (`QUERY /admin/folio/published` `{"target_user_id"}`, `GET /admin/folio/published/all` answers `{"publishing_enabled", "notes": [{"user_id", "id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}` for every user, newest first, `POST /admin/folio/unpublish` `{"target_user_id", "id"}`)
+- **Tools routes** (`tools.<API_DOMAIN>`, session only apart from `/mcp` and the [OAuth endpoints](#oauth-for-mcp-clients), `tools` project access): Folio notes (`/folio/*`, needs `tools.folio`; includes the encrypted-notes vault: `GET /folio/vault` answers `{"vault": {...}}` or `{}`, and `POST /folio/vault/setup`, `/folio/vault/update` and `/folio/vault/reset`; and publishing: `POST /folio/publish` `{"id"}` answers `{"public_id", "url"}` and `POST /folio/unpublish` `{"id"}`, both also needing `tools.folio-publish`, and `GET /folio/published` answers `{"publishing_enabled", "notes": [{"id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}`), Stencil patterns (`/stencil/*`, needs `tools.stencil`), and the administrator's note quotas (`/admin/folio/quota`, `/admin/folio/quota/edit`, which also takes an optional `max_published`) and published notes (`QUERY /admin/folio/published` `{"target_user_id"}`, `GET /admin/folio/published/all` answers `{"publishing_enabled", "notes": [{"user_id", "id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}` for every user, newest first, `POST /admin/folio/unpublish` `{"target_user_id", "id"}`)
 - **User purge** (auth host, admin session only):
   - `POST /admin/users/delete` `{"target_user_id": N}` disables the user in Auth and revokes their sessions, API key and cached identity, then calls `PurgeUser` on Manager, Wallet and Tools in parallel. Only when all three succeed does it delete the Auth account and answer `{"message": "User deleted"}`. If any fail it answers `502` with `{"message": "...", "failed": ["wallet"]}` and the user stays disabled; repeating the request is safe and finishes the job. Deleting yourself or the administrator is refused with `400`. A user already gone from Auth still gets their service data purged.
   - `GET /admin/orphans` answers `{"services": [{"service": "manager", "user_ids": [5, 900]}, {"service": "wallet", "user_ids": [], "error": "..."}, ...]}`: per service, the sorted ids that hold data but have no Auth account. A service that can't be reached gets `error` instead of failing the whole report.
   - `POST /admin/orphans/purge` `{"service": "manager|wallet|tools", "target_user_id": N}` re-checks that N is not an Auth account (`409` if it is), then calls that service's `PurgeUser` and answers `{"message": "Orphaned data purged"}`.
-- **API key vs session**: The six portfolio routes accept an API key or a session; everything else requires a session, except login, password reset and `/mcp`, which takes only an access token
+- **API key vs session**: The six portfolio routes accept an API key or a session; everything else requires a session, except login, password reset, the OAuth endpoints, and `/mcp`, which takes only an access token
 
 ## Getting started
 
@@ -101,6 +120,7 @@ Export these variables directly in your shell environment (see `.env.sample`; pr
 | `REDIS_URL` | Redis connection string (sessions, API key cache, rate limits) | **Yes** |
 | `DOMAIN` | Apex domain | **Yes** (except dev) |
 | `API_DOMAIN` | Parent of the API hosts, defaults to `api.<DOMAIN>`. Services are served on `<service>.<API_DOMAIN>` and the `__Secure-session` cookie is scoped to it, so UI and Portfolio hosts never receive it | No |
+| `CONSOLE_URL` | Base URL of the Console, where MCP clients are approved. Defaults to `https://console.<DOMAIN>` | No |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated `https://` origins of the UIs (Console, Manager, Wallet and `https://tools.adityapunmiya.com`). Also the allowlist for the CSRF `Origin` check | **Yes** (except dev) |
 | `AUTH_SERVICE_ADDR` | `host:port` of the auth service | **Yes** |
 | `MANAGER_SERVICE_ADDR` | `host:port` of the manager service | **Yes** |
@@ -131,7 +151,7 @@ air
 
 ## Testing
 
-`go test ./...` runs the unit tests. The tests for sessions, API keys, rate limits and routes need a disposable Redis and are skipped without it:
+`go test ./...` runs the unit tests. The tests for sessions, API keys, rate limits, OAuth and routes need a disposable Redis and are skipped without it:
 
 ```bash
 GATEWAY_TEST_REDIS_URL="redis://127.0.0.1:6379/0" go test ./...

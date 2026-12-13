@@ -8,6 +8,7 @@ import (
 	"gateway/grpc/calls/purge"
 	"gateway/grpc/clients"
 	"gateway/middlewares"
+	"gateway/oauth"
 
 	"buf.build/go/protovalidate"
 	"github.com/Aditya-0011/common/contracts/go/auth"
@@ -35,7 +36,7 @@ func register(r fiber.Router, method, path string, ch chain) {
 }
 
 func authRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, cookie middlewares.SessionCookie,
-	authn *middlewares.Authenticator, credentialLimit fiber.Handler, v protovalidate.Validator) {
+	authn *middlewares.Authenticator, authz *oauth.Server, credentialLimit fiber.Handler, v protovalidate.Validator) {
 	h := calls.New(store, cl.Auth, cookie)
 	p := purge.New(store, cl.Auth, purge.Services(cl))
 
@@ -70,6 +71,10 @@ func authRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, cookie mid
 	post(r, "/tokens/add", limited.then(tokens...).then(middlewares.Validate[*auth.CreateAccessTokenRequest](v), h.CreateAccessToken))
 	post(r, "/tokens/edit", tokens.then(middlewares.Validate[*auth.UpdateAccessTokenRequest](v), h.UpdateAccessToken))
 	post(r, "/tokens/revoke", user.then(middlewares.Validate[*auth.RevokeAccessTokenRequest](v), h.RevokeAccessToken))
+
+	query(r, "/connect/details", tokens.then(authz.ConsentDetails))
+	post(r, "/connect/approve", tokens.then(authz.Approve))
+	post(r, "/connect/deny", user.then(authz.Deny))
 
 	get(r, "/admin/users", admin.then(middlewares.Validate[*auth.UserRequest](v), h.ListUsers))
 	post(r, "/admin/users/add", admin.then(middlewares.Validate[*auth.CreateUserRequest](v), h.CreateUser))

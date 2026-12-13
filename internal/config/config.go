@@ -21,6 +21,7 @@ type Config struct {
 	Port           string
 	Domain         string
 	APIDomain      string
+	ConsoleURL     string
 	AllowedOrigins []string
 	RedisURL       string
 
@@ -53,6 +54,18 @@ func Load() (Config, error) {
 	cfg.APIDomain = strings.TrimPrefix(strings.TrimSpace(os.Getenv("API_DOMAIN")), ".")
 	if cfg.APIDomain == "" && cfg.Domain != "" {
 		cfg.APIDomain = "api." + cfg.Domain
+	}
+
+	cfg.ConsoleURL = strings.TrimSuffix(strings.TrimSpace(os.Getenv("CONSOLE_URL")), "/")
+	if cfg.ConsoleURL == "" {
+		if cfg.Dev {
+			cfg.ConsoleURL = devOrigins[0]
+		} else {
+			cfg.ConsoleURL = "https://console." + cfg.Domain
+		}
+	}
+	if !cfg.Dev && !strings.HasPrefix(cfg.ConsoleURL, "https://") {
+		errs = append(errs, errors.New("CONSOLE_URL must use https"))
 	}
 
 	cfg.AllowedOrigins = splitList(os.Getenv("CORS_ALLOWED_ORIGINS"))
@@ -93,6 +106,13 @@ func Load() (Config, error) {
 
 func (c Config) Host(service string) string {
 	return service + "." + c.APIDomain
+}
+
+func (c Config) ToolsURL() string {
+	if c.Dev {
+		return "http://localhost:" + c.Port
+	}
+	return "https://" + c.Host("tools")
 }
 
 func envOr(key, fallback string) string {

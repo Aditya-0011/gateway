@@ -32,6 +32,8 @@ const (
 		"Publishing makes a note readable by anyone with the link, so confirm with the user first."
 )
 
+var Scopes = []string{ScopeRead, ScopeCreate, ScopeEdit, ScopeOrganise, ScopePublish}
+
 type Config struct {
 	PublishPermission string
 	AllowPublish      func(ctx context.Context, userID int) error
