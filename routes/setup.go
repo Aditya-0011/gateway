@@ -50,7 +50,7 @@ func Setup(app *fiber.App, cfg config.Config, store *db.Store, cl *clients.Clien
 	authRoutes(host("auth"), store, cl, cookie, authn, credentialLimiter(store), validator)
 	managerRoutes(host("manager"), store, cl, authn.Required(), middlewares.RequireProject("manager"), validator)
 	walletRoutes(host("wallet"), cl, authn.Required(), middlewares.RequireProject("wallet"), validator)
-	toolsRoutes(host("tools"), store, cl, authn.Required(), middlewares.RequireProject("tools"), validator)
+	toolsRoutes(host("tools"), store, cl, authn.Required(), authn.AccessToken(), middlewares.RequireProject("tools"), validator)
 
 	app.Use(notFoundHandler)
 	return nil
@@ -63,7 +63,7 @@ func GlobalLimiter(store *db.Store) fiber.Handler {
 		Window:  time.Minute,
 		Message: "Too many requests",
 		Skip: func(c fiber.Ctx) bool {
-			return c.Get(middlewares.APIKeyHeader) != ""
+			return c.Get(middlewares.APIKeyHeader) != "" || c.Path() == mcpPath
 		},
 	}.Handler(store)
 }

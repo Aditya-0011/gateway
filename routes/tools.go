@@ -1,11 +1,13 @@
 package routes
 
 import (
+	"context"
 	"time"
 
 	"gateway/db"
 	calls "gateway/grpc/calls/tools"
 	"gateway/grpc/clients"
+	"gateway/mcpserver"
 	"gateway/middlewares"
 
 	"buf.build/go/protovalidate"
@@ -17,9 +19,11 @@ const (
 	folioPermission        = "tools.folio"
 	folioPublishPermission = "tools.folio-publish"
 	stencilPermission      = "tools.stencil"
+
+	mcpPath = "/mcp"
 )
 
-func toolsRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authenticate, access fiber.Handler, v protovalidate.Validator) {
+func toolsRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authenticate, tokenAuth, access fiber.Handler, v protovalidate.Validator) {
 	folio := calls.FolioCalls(cl.ToolsFolio)
 	stencil := calls.StencilCalls(cl.ToolsStencil)
 
@@ -31,12 +35,19 @@ func toolsRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authentic
 		Message: "Too many requests, try again in a minute",
 		By:      ownerSubject,
 	}.Handler(store)
-	publishLimit := middlewares.RateLimit{
+	publishRate := middlewares.RateLimit{
 		Name:    "folio-publish",
 		Limit:   30,
 		Window:  time.Hour,
 		Message: "Too many publish requests, try again later",
 		By:      ownerSubject,
+	}
+	publishLimit := publishRate.Handler(store)
+	mcpLimit := middlewares.RateLimit{
+		Name:    "mcp",
+		Limit:   120,
+		Window:  time.Minute,
+		Message: "Too many requests, try again in a minute",
 	}.Handler(store)
 	stencilLimit := middlewares.RateLimit{
 		Name:    "stencil",
@@ -67,6 +78,16 @@ func toolsRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authentic
 	post(r, "/folio/publish", publisher.then(publishLimit, middlewares.Validate[*tools.PublishNoteRequest](v), folio.PublishNote))
 	post(r, "/folio/unpublish", publisher.then(middlewares.Validate[*tools.UnpublishNoteRequest](v), folio.UnpublishNote))
 	get(r, "/folio/published", note.then(middlewares.Validate[*tools.SimpleRequest](v), folio.ListPublished))
+
+	mcp := chain{mcpLimit, tokenAuth, access, middlewares.RequirePermission(folioPermission), folioLimit}.then(
+		mcpserver.Handler(cl.ToolsFolio, mcpserver.Config{
+			PublishPermission: folioPublishPermission,
+			AllowPublish: func(ctx context.Context, userID int) error {
+				return publishRate.Take(ctx, store, userSubject(userID))
+			},
+		}))
+	get(r, mcpPath, mcp)
+	post(r, mcpPath, mcp)
 
 	query(r, "/admin/folio/quota", admin.then(middlewares.Validate[*tools.TargetQuotaRequest](v), folio.GetNoteQuota))
 	post(r, "/admin/folio/quota/edit", admin.then(middlewares.Validate[*tools.SetNoteQuotaRequest](v), folio.SetNoteQuota))

@@ -1,6 +1,8 @@
 package middlewares
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"strconv"
@@ -35,6 +37,19 @@ func (r RateLimit) Handler(store *db.Store) fiber.Handler {
 		}
 		return c.Next()
 	}
+}
+
+func (r RateLimit) Take(ctx context.Context, store *db.Store, subject string) error {
+	res, err := store.Allow(ctx, r.Name+":"+subject, r.Limit, r.Window)
+	if err != nil {
+		slog.LogAttrs(ctx, slog.LevelError, "rate limiter unavailable", slog.Any("error", err))
+		return errors.New("Service unavailable")
+	}
+	if !res.Allowed {
+		metrics.RateLimited(r.Name)
+		return errors.New(r.Message)
+	}
+	return nil
 }
 
 func (r RateLimit) Check(c fiber.Ctx, store *db.Store, subject string) error {

@@ -45,8 +45,10 @@ func visitorSubject(c fiber.Ctx) string {
 }
 
 func ownerSubject(c fiber.Ctx) string {
-	return "user:" + strconv.Itoa(c.Locals("auth").(*schema.AuthInfo).UserID)
+	return userSubject(c.Locals("auth").(*schema.AuthInfo).UserID)
 }
+
+func userSubject(userID int) string { return "user:" + strconv.Itoa(userID) }
 
 func managerRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authenticate, access fiber.Handler, v protovalidate.Validator) {
 	user := calls.PortfolioUserCalls(cl.ManagerUser)

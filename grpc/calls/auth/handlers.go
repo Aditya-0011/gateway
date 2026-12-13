@@ -249,3 +249,31 @@ func (h *Handlers) SetKeyOrigins(c fiber.Ctx) error {
 	h.warn(c, "invalidating api key cache", h.store.InvalidateIdentity(c.Context(), int(req.GetUserId())))
 	return wire.Write(c, res)
 }
+
+func (h *Handlers) ListAccessTokens(c fiber.Ctx) error {
+	req := c.Locals("req").(*auth.UserRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*auth.AccessTokensResponse, error) {
+		return h.client.ListAccessTokens(ctx, req)
+	})
+}
+
+func (h *Handlers) CreateAccessToken(c fiber.Ctx) error {
+	req := c.Locals("req").(*auth.CreateAccessTokenRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*auth.CreateAccessTokenResponse, error) {
+		return h.client.CreateAccessToken(ctx, req)
+	})
+}
+
+func (h *Handlers) UpdateAccessToken(c fiber.Ctx) error {
+	req := c.Locals("req").(*auth.UpdateAccessTokenRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*auth.SimpleResponse, error) {
+		return h.client.UpdateAccessToken(ctx, req)
+	})
+}
+
+func (h *Handlers) RevokeAccessToken(c fiber.Ctx) error {
+	req := c.Locals("req").(*auth.RevokeAccessTokenRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*auth.SimpleResponse, error) {
+		return h.client.RevokeAccessToken(ctx, req)
+	})
+}

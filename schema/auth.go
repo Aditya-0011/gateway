@@ -71,11 +71,18 @@ func APIKeyIdentityFrom(id *auth.Identity, origins []string) APIKeyIdentity {
 	}
 }
 
+type AccessToken struct {
+	ID      int
+	Scopes  []string
+	Folders []string
+}
+
 type AuthInfo struct {
 	Identity
-	SessionID  string
-	APIKey     bool
-	KeyOrigins []string
+	SessionID   string
+	APIKey      bool
+	KeyOrigins  []string
+	AccessToken *AccessToken
 }
 
 func (a *AuthInfo) IsSession() bool { return a.SessionID != "" }

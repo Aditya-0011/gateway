@@ -65,6 +65,12 @@ func authRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, cookie mid
 	post(r, "/key/revoke", user.then(middlewares.Validate[*auth.UserRequest](v), h.RevokeKey))
 	post(r, "/key/origins", user.then(middlewares.Validate[*auth.SetKeyOriginsRequest](v), h.SetKeyOrigins))
 
+	tokens := user.then(middlewares.RequireProject("tools"), middlewares.RequirePermission(folioPermission))
+	get(r, "/tokens", user.then(middlewares.Validate[*auth.UserRequest](v), h.ListAccessTokens))
+	post(r, "/tokens/add", limited.then(tokens...).then(middlewares.Validate[*auth.CreateAccessTokenRequest](v), h.CreateAccessToken))
+	post(r, "/tokens/edit", tokens.then(middlewares.Validate[*auth.UpdateAccessTokenRequest](v), h.UpdateAccessToken))
+	post(r, "/tokens/revoke", user.then(middlewares.Validate[*auth.RevokeAccessTokenRequest](v), h.RevokeAccessToken))
+
 	get(r, "/admin/users", admin.then(middlewares.Validate[*auth.UserRequest](v), h.ListUsers))
 	post(r, "/admin/users/add", admin.then(middlewares.Validate[*auth.CreateUserRequest](v), h.CreateUser))
 	post(r, "/admin/users/reset-password", admin.then(middlewares.Validate[*auth.TargetUserRequest](v), h.ResetUserPassword))

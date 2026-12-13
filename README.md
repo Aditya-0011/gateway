@@ -2,7 +2,7 @@
 
 A high-performance HTTP perimeter gateway written in Go using the Fiber framework.
 
-[![Go Version](https://img.shields.io/badge/Go-%3E%3D1.27.4-00add8?style=flat-square&logo=go)](https://golang.org/)
+[![Go Version](https://img.shields.io/badge/Go-%3E%3D1.27.4-00add8?style=flat-square&logo=go)](https://go.dev/)
 [![Fiber](https://img.shields.io/badge/Fiber-Framework-244c5a?style=flat-square)](https://gofiber.io/)
 [![Redis](https://img.shields.io/badge/Database-Redis-DC382D?style=flat-square&logo=redis)](https://redis.io/)
 
@@ -24,6 +24,7 @@ This section explains the technologies and physical layout of the gateway.
 
 - `db/`: Database and cache connection logic
 - `grpc/`: Setup and clients for communicating with backend gRPC services
+- `mcpserver/`: MCP server and tools for Folio notes
 - `middlewares/`: Custom Fiber HTTP interceptors
 - `routes/`: HTTP route definitions mapping to internal clients
 - `schema/`: Data validation and structuring schemas
@@ -37,7 +38,7 @@ This section outlines the capabilities of the gateway.
 
 - **High-performance routing**: Exposes an HTTP API built on top of Fiber.
 - **Rate limiting**: Uses a sliding-window rate limiter backed by Redis.
-  - Session and anonymous requests: 60 per minute per client IP.
+  - Session and anonymous requests: 60 per minute per client IP. `/mcp` has its own limit instead (see [MCP](#mcp)).
   - API-key requests skip the IP bucket and count against their key owner instead: 600 per minute. A key that is not cached yet costs an auth-service lookup, so lookups are also capped at 30 per minute per client IP.
   - `/login` and `/reset-password`: 5 per minute per IP, plus 10 per 15 minutes per account (keyed by the SHA-256 of the lower-cased email). Other credential routes keep the per-IP limit.
   - `POST /message/add`: 5 per hour per visitor and 100 per hour per key owner.
@@ -45,28 +46,41 @@ This section outlines the capabilities of the gateway.
   - `POST /chat/allow` lets the Portfolio check its chat limits: 30 questions per visitor and 300 per key owner, each per hour.
   - The visitor is the client IP (IPv6 grouped by /64). A portfolio server can pass the real visitor in `X-Visitor-IP`, but the gateway honours it only for a server-only key (one with no origins) on a request without an `Origin` header.
 - **Security middlewares**: Uses strict CORS policies.
-- **Perimeter security**: Cookie sessions (backed by Redis, `__Secure-session` scoped to `API_DOMAIN`) for the UIs, and per-user API keys for portfolios. An `X-API-KEY` header always takes the key path and never falls back to the cookie. Keys only reach Manager's portfolio routes (`/user/details`, `/technology/list`, `/project/list`, `/experience/list`, `/message/add` and `/chat/allow`); every other route requires a session. Disabling or deleting a user also drops their cached API key, so the key stops working at once. Ending a session deletes `session:{u<id>}:authz` only when it was the user's last live session, so other devices keep it.
+- **Perimeter security**: Cookie sessions (backed by Redis, `__Secure-session` scoped to `API_DOMAIN`) for the UIs, per-user API keys for portfolios, and personal access tokens for `/mcp`. An `X-API-KEY` header always takes the key path and never falls back to the cookie. Keys only reach Manager's portfolio routes (`/user/details`, `/technology/list`, `/project/list`, `/experience/list`, `/message/add` and `/chat/allow`); every other route except `/mcp` requires a session. Disabling or deleting a user also drops their cached API key, so the key stops working at once. Ending a session deletes `session:{u<id>}:authz` only when it was the user's last live session, so other devices keep it.
 - **Two CORS lanes**: `CORS_ALLOWED_ORIGINS` (first-party UIs) get credentialed CORS. Any other origin is considered only on the portfolio routes of the Manager host, without credentials, if some key lists it (per-key origins live in the database and are cached in the Redis set `cors:key-origins`, rebuilt from the auth service); the request is then rejected unless the presented key lists that origin. A third-party page therefore never receives a cookie-backed response.
 - **Request validation**: Rejects malformed REST payloads early using custom middleware. Request strings are trimmed, except fields ending in `password` and fields named `content`, `pattern` or `delimiter`, which arrive verbatim.
 - **Per-tool permissions**: The session identity carries `permissions` (`<project>.<permission>`, for example `tools.folio`). `RequirePermission` guards routes by permission; the administrator passes every check. Cached identities written before permissions existed are refetched.
+- **MCP endpoint**: `POST /mcp` on the Tools host lets AI clients work with Folio notes over MCP (Streamable HTTP, stateless, built with the official `github.com/modelcontextprotocol/go-sdk`). See [MCP](#mcp) below.
 - **gRPC proxying**: Translates REST payloads to internal gRPC contracts.
 - **Health check**: `GET /healthz` returns `200` when Redis answers a ping within one second, otherwise `503`. It answers only the exact path `/healthz` (other spellings such as `/healthz/` or `/HEALTHZ` get the normal 404), skips logging and rate limiting, and HAProxy blocks it from the internet.
 - **Panic recovery**: A handler panic is logged with its stack trace and answered with `500`; the process keeps running.
 - **Graceful shutdown**: Drains active HTTP requests and closes gRPC client connections upon OS interrupts.
 
+## MCP
+
+`mcpserver/` serves Folio over the Model Context Protocol at `https://tools.<API_DOMAIN>/mcp`.
+
+- **Authentication**: `Authorization: Bearer mcp_…`, a personal access token created in Console > MCP Access. Every request is checked with Auth and nothing is cached, so revoking or editing a token applies to the next request. The token works on `/mcp` only, and `/mcp` accepts neither sessions nor API keys.
+- **Permissions**: A token carries any of `folio.read`, `folio.create`, `folio.edit`, `folio.organise` and `folio.publish`, and only the matching tools are registered for the request. The account's own `tools.folio` and `tools.folio-publish` permissions are required as well.
+- **Folder limit**: A token can be limited to chosen folders and their subfolders. Notes elsewhere answer "note not found".
+- **Encrypted notes**: Never listed, and refused by every tool.
+- **Edits**: Take the normal edit lock with the label `MCP` and never take over. If the note is open in the Tools UI the call fails and names the device; parallel MCP edits wait for each other for up to 4 seconds.
+- **Limits**: 120 requests per minute per IP before authentication (instead of the global limit), then the same per-user Folio and publish limits as the UI.
+- **Logs**: Each call logs the tool, user id, token id and duration. Note content and tokens are never logged.
+
 ## API summary
 
 The gateway implements a unified REST interface that orchestrates interactions for the platform:
 
-- **Auth routes**: Login, first login, logout, session check and revocation, password change, recovery codes, password reset, admin user and project management (`/admin/*`), cross-service user deletion and the orphaned-data report (below), and API key management (`/key`, `/rotate-key`, `/key/revoke`, `/key/origins`)
+- **Auth routes**: Login, first login, logout, session check and revocation, password change, recovery codes, password reset, admin user and project management (`/admin/*`), cross-service user deletion and the orphaned-data report (below), API key management (`/key`, `/rotate-key`, `/key/revoke`, `/key/origins`), and MCP access tokens (`/tokens`, `/tokens/add`, `/tokens/edit`, `/tokens/revoke`)
 - **Portfolio routes**: Endpoints for managing user profiles, experiences, projects, messages, and technologies, plus the chatbot's model list (`/chat/models`) and visitor limit check (`/chat/allow`)
 - **Wallet routes**: Endpoints for managing financial transactions and balances
-- **Tools routes** (`tools.<API_DOMAIN>`, session only, `tools` project access): Folio notes (`/folio/*`, needs `tools.folio`; includes the encrypted-notes vault: `GET /folio/vault` answers `{"vault": {...}}` or `{}`, and `POST /folio/vault/setup`, `/folio/vault/update` and `/folio/vault/reset`; and publishing: `POST /folio/publish` `{"id"}` answers `{"public_id", "url"}` and `POST /folio/unpublish` `{"id"}`, both also needing `tools.folio-publish`, and `GET /folio/published` answers `{"publishing_enabled", "notes": [{"id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}`), Stencil patterns (`/stencil/*`, needs `tools.stencil`), and the administrator's note quotas (`/admin/folio/quota`, `/admin/folio/quota/edit`, which also takes an optional `max_published`) and published notes (`QUERY /admin/folio/published` `{"target_user_id"}`, `GET /admin/folio/published/all` answers `{"publishing_enabled", "notes": [{"user_id", "id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}` for every user, newest first, `POST /admin/folio/unpublish` `{"target_user_id", "id"}`)
+- **Tools routes** (`tools.<API_DOMAIN>`, session only apart from `/mcp`, `tools` project access): Folio notes (`/folio/*`, needs `tools.folio`; includes the encrypted-notes vault: `GET /folio/vault` answers `{"vault": {...}}` or `{}`, and `POST /folio/vault/setup`, `/folio/vault/update` and `/folio/vault/reset`; and publishing: `POST /folio/publish` `{"id"}` answers `{"public_id", "url"}` and `POST /folio/unpublish` `{"id"}`, both also needing `tools.folio-publish`, and `GET /folio/published` answers `{"publishing_enabled", "notes": [{"id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}`), Stencil patterns (`/stencil/*`, needs `tools.stencil`), and the administrator's note quotas (`/admin/folio/quota`, `/admin/folio/quota/edit`, which also takes an optional `max_published`) and published notes (`QUERY /admin/folio/published` `{"target_user_id"}`, `GET /admin/folio/published/all` answers `{"publishing_enabled", "notes": [{"user_id", "id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}` for every user, newest first, `POST /admin/folio/unpublish` `{"target_user_id", "id"}`)
 - **User purge** (auth host, admin session only):
   - `POST /admin/users/delete` `{"target_user_id": N}` disables the user in Auth and revokes their sessions, API key and cached identity, then calls `PurgeUser` on Manager, Wallet and Tools in parallel. Only when all three succeed does it delete the Auth account and answer `{"message": "User deleted"}`. If any fail it answers `502` with `{"message": "...", "failed": ["wallet"]}` and the user stays disabled; repeating the request is safe and finishes the job. Deleting yourself or the administrator is refused with `400`. A user already gone from Auth still gets their service data purged.
   - `GET /admin/orphans` answers `{"services": [{"service": "manager", "user_ids": [5, 900]}, {"service": "wallet", "user_ids": [], "error": "..."}, ...]}`: per service, the sorted ids that hold data but have no Auth account. A service that can't be reached gets `error` instead of failing the whole report.
   - `POST /admin/orphans/purge` `{"service": "manager|wallet|tools", "target_user_id": N}` re-checks that N is not an Auth account (`409` if it is), then calls that service's `PurgeUser` and answers `{"message": "Orphaned data purged"}`.
-- **API key vs session**: The six portfolio routes accept an API key or a session; everything else requires a session, except login and password reset
+- **API key vs session**: The six portfolio routes accept an API key or a session; everything else requires a session, except login, password reset and `/mcp`, which takes only an access token
 
 ## Getting started
 
@@ -100,7 +114,7 @@ Export these variables directly in your shell environment (see `.env.sample`; pr
 | `PORT` | HTTP port (default `3000`) | No |
 | `METRICS_ADDR` | `host:port` of the separate plain-HTTP Prometheus `/metrics` listener (requests and latency by service lane and route pattern, rate-limit rejections by limiter, Redis errors, Go runtime and process metrics), scraped by the local Alloy. The main port never serves `/metrics`. Default `127.0.0.1:9300`; keep it on loopback, it has no authentication | No |
 
-### Running the service
+### Running locally
 
 Run the service using the Go CLI:
 
@@ -115,6 +129,16 @@ go install github.com/air-verse/air@latest
 air
 ```
 
+## Testing
+
+`go test ./...` runs the unit tests. The tests for sessions, API keys, rate limits and routes need a disposable Redis and are skipped without it:
+
+```bash
+GATEWAY_TEST_REDIS_URL="redis://127.0.0.1:6379/0" go test ./...
+```
+
+Never point them at a real Redis.
+
 ## Deployment
 
-The service is containerized and leverages a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`) for builds and deployment with Podman to the edge box, where HAProxy terminates TLS in front of it. The container runs with `--restart always`, so the rootless `podman-restart` user service (with linger enabled, see `DEPLOYMENT.md`) brings it back after a reboot.
+The service is containerized and deployed by a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`), which builds the image and runs it with Podman on the edge box, where HAProxy terminates TLS in front of it. The deploy step checks the box's SSH host key against the `VM_SSH_FINGERPRINT` repository secret (the SHA256 fingerprint `ssh-keygen -lf` prints for the box's ECDSA host key, or RSA, then Ed25519, if it has none) and also needs `VM_IP`, `VM_USER`, `VM_KEY` and `PAT_TOKEN`. The container runs with `--restart always`, so the rootless `podman-restart` user service brings it back after a reboot. That needs a one-time setup on the box: `sudo loginctl enable-linger <user>` and `systemctl --user enable --now podman-restart.service`.
