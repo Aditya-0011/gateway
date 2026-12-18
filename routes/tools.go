@@ -16,14 +16,12 @@ import (
 )
 
 const (
-	folioPermission        = "tools.folio"
-	folioPublishPermission = "tools.folio-publish"
+	folioPermission        = mcpserver.FolioPermission
+	folioPublishPermission = mcpserver.FolioPublishPermission
 	stencilPermission      = "tools.stencil"
-
-	mcpPath = "/mcp"
 )
 
-func toolsRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authenticate, tokenAuth, access fiber.Handler, v protovalidate.Validator) {
+func toolsRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authenticate, access fiber.Handler, mcp *mcpMount, v protovalidate.Validator) {
 	folio := calls.FolioCalls(cl.ToolsFolio)
 	stencil := calls.StencilCalls(cl.ToolsStencil)
 
@@ -43,12 +41,6 @@ func toolsRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authentic
 		By:      ownerSubject,
 	}
 	publishLimit := publishRate.Handler(store)
-	mcpLimit := middlewares.RateLimit{
-		Name:    "mcp",
-		Limit:   120,
-		Window:  time.Minute,
-		Message: "Too many requests, try again in a minute",
-	}.Handler(store)
 	stencilLimit := middlewares.RateLimit{
 		Name:    "stencil",
 		Limit:   60,
@@ -79,15 +71,11 @@ func toolsRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authentic
 	post(r, "/folio/unpublish", publisher.then(middlewares.Validate[*tools.UnpublishNoteRequest](v), folio.UnpublishNote))
 	get(r, "/folio/published", note.then(middlewares.Validate[*tools.SimpleRequest](v), folio.ListPublished))
 
-	mcp := chain{mcpLimit, tokenAuth, access, middlewares.RequirePermission(folioPermission), folioLimit}.then(
-		mcpserver.Handler(cl.ToolsFolio, mcpserver.Config{
-			PublishPermission: folioPublishPermission,
-			AllowPublish: func(ctx context.Context, userID int) error {
-				return publishRate.Take(ctx, store, userSubject(userID))
-			},
-		}))
-	get(r, mcpPath, mcp)
-	post(r, mcpPath, mcp)
+	mcp.serve(r, mcpserver.Folio, folioLimit, mcpserver.FolioHandler(cl.ToolsFolio, mcpserver.Config{
+		AllowPublish: func(ctx context.Context, userID int) error {
+			return publishRate.Take(ctx, store, userSubject(userID))
+		},
+	}))
 
 	query(r, "/admin/folio/quota", admin.then(middlewares.Validate[*tools.TargetQuotaRequest](v), folio.GetNoteQuota))
 	post(r, "/admin/folio/quota/edit", admin.then(middlewares.Validate[*tools.SetNoteQuotaRequest](v), folio.SetNoteQuota))

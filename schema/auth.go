@@ -91,7 +91,8 @@ func (a *AuthInfo) IsServerKey() bool { return a.APIKey && len(a.KeyOrigins) == 
 
 type SessionResponse struct {
 	Identity
-	SessionID string `json:"session_id"`
+	SessionID string   `json:"session_id"`
+	MCPApps   []string `json:"mcp_apps"`
 }
 
 type SessionInfo struct {

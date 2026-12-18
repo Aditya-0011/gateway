@@ -66,10 +66,10 @@ func authRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, cookie mid
 	post(r, "/key/revoke", user.then(middlewares.Validate[*auth.UserRequest](v), h.RevokeKey))
 	post(r, "/key/origins", user.then(middlewares.Validate[*auth.SetKeyOriginsRequest](v), h.SetKeyOrigins))
 
-	tokens := user.then(middlewares.RequireProject("tools"), middlewares.RequirePermission(folioPermission))
+	tokens := user.then(requireMCP)
 	get(r, "/tokens", user.then(middlewares.Validate[*auth.UserRequest](v), h.ListAccessTokens))
-	post(r, "/tokens/add", limited.then(tokens...).then(middlewares.Validate[*auth.CreateAccessTokenRequest](v), h.CreateAccessToken))
-	post(r, "/tokens/edit", tokens.then(middlewares.Validate[*auth.UpdateAccessTokenRequest](v), h.UpdateAccessToken))
+	post(r, "/tokens/add", limited.then(tokens...).then(middlewares.Validate[*auth.CreateAccessTokenRequest](v), usableScopes[*auth.CreateAccessTokenRequest](), h.CreateAccessToken))
+	post(r, "/tokens/edit", tokens.then(middlewares.Validate[*auth.UpdateAccessTokenRequest](v), usableScopes[*auth.UpdateAccessTokenRequest](), h.UpdateAccessToken))
 	post(r, "/tokens/revoke", user.then(middlewares.Validate[*auth.RevokeAccessTokenRequest](v), h.RevokeAccessToken))
 
 	query(r, "/connect/details", tokens.then(authz.ConsentDetails))

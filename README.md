@@ -24,7 +24,7 @@ This section explains the technologies and physical layout of the gateway.
 
 - `db/`: Database and cache connection logic
 - `grpc/`: Setup and clients for communicating with backend gRPC services
-- `mcpserver/`: MCP server and tools for Folio notes
+- `mcpserver/`: The MCP core (token checks, tool registration, logging and error handling) and the apps built on it, currently Folio; `apps.go` lists each app's host, permissions and access rule
 - `middlewares/`: Custom Fiber HTTP interceptors
 - `oauth/`: OAuth 2.1 sign-in for MCP clients
 - `routes/`: HTTP route definitions mapping to internal clients
@@ -52,7 +52,7 @@ This section outlines the capabilities of the gateway.
 - **Two CORS lanes**: `CORS_ALLOWED_ORIGINS` (first-party UIs) get credentialed CORS. Any other origin is considered only on the portfolio routes of the Manager host, without credentials, if some key lists it (per-key origins live in the database and are cached in the Redis set `cors:key-origins`, rebuilt from the auth service); the request is then rejected unless the presented key lists that origin. A third-party page therefore never receives a cookie-backed response.
 - **Request validation**: Rejects malformed REST payloads early using custom middleware. Request strings are trimmed, except fields ending in `password` and fields named `content`, `pattern` or `delimiter`, which arrive verbatim.
 - **Per-tool permissions**: The session identity carries `permissions` (`<project>.<permission>`, for example `tools.folio`). `RequirePermission` guards routes by permission; the administrator passes every check. Cached identities written before permissions existed are refetched.
-- **MCP endpoint**: `POST /mcp` on the Tools host lets AI clients work with Folio notes over MCP (Streamable HTTP, stateless, built with the official `github.com/modelcontextprotocol/go-sdk`). Clients sign in through OAuth or use a personal access token. See [MCP](#mcp) below.
+- **MCP endpoint**: `POST /mcp` on the Tools host lets AI clients work with Folio notes over MCP (Streamable HTTP, stateless, built with the official `github.com/modelcontextprotocol/go-sdk`). Clients sign in through OAuth or use a personal access token. More apps plug into the same core; see [MCP](#mcp) below.
 - **gRPC proxying**: Translates REST payloads to internal gRPC contracts.
 - **Health check**: `GET /healthz` returns `200` when Redis answers a ping within one second, otherwise `503`. It answers only the exact path `/healthz` (other spellings such as `/healthz/` or `/HEALTHZ` get the normal 404), skips logging and rate limiting, and HAProxy blocks it from the internet.
 - **Panic recovery**: A handler panic is logged with its stack trace and answered with `500`; the process keeps running.
@@ -60,38 +60,56 @@ This section outlines the capabilities of the gateway.
 
 ## MCP
 
-`mcpserver/` serves Folio over the Model Context Protocol at `https://tools.<API_DOMAIN>/mcp`.
+`mcpserver/` holds one MCP core and the apps built on it. The core handles the token check, which tools a token gets, logging, timeouts and error messages; an app only brings its tools.
 
-- **Authentication**: `Authorization: Bearer mcp_…`, either a personal access token created in Console > MCP Access or an access token from the OAuth flow below. Every request is checked with Auth and nothing is cached, so revoking or editing a token applies to the next request. The token works on `/mcp` only, and `/mcp` accepts neither sessions nor API keys.
-- **Permissions**: A token carries any of `folio.read`, `folio.create`, `folio.edit`, `folio.organise` and `folio.publish`, and only the matching tools are registered for the request. The account's own `tools.folio` and `tools.folio-publish` permissions are required as well.
+| App | URL | Permissions | Account needs |
+| :--- | :--- | :--- | :--- |
+| Folio | `https://tools.<API_DOMAIN>/mcp` | `folio.read`, `folio.create`, `folio.edit`, `folio.organise`, `folio.publish` | `tools` with `tools.folio` (`tools.folio-publish` to publish) |
+
+- **Authentication**: `Authorization: Bearer mcp_…`, either a personal access token created in Console > MCP Access or an access token from the OAuth flow below. Every request is checked with Auth and nothing is cached, so revoking or editing a token applies to the next request. Tokens work on MCP endpoints only, which accept neither sessions nor API keys.
+- **Permissions**: Only the tools matching the token's permissions are registered for the request. A token without any of an app's permissions gets `403` with `WWW-Authenticate: Bearer error="insufficient_scope"`, so OAuth clients can ask again.
+- **Limits**: 120 requests per minute per IP before authentication (instead of the global limit), then the app's own per-user limits. For Folio these are the Folio and publish limits the UI uses.
+- **Logs**: Each call logs the app, tool, user id, token id and duration. Content and tokens are never logged.
+
+### Folio
+
 - **Folder limit**: A token can be limited to chosen folders and their subfolders. Notes elsewhere answer "note not found".
 - **Encrypted notes**: Never listed, and refused by every tool.
 - **Edits**: Take the normal edit lock with the label `MCP` and never take over. If the note is open in the Tools UI the call fails and names the device; parallel MCP edits wait for each other for up to 4 seconds.
-- **Limits**: 120 requests per minute per IP before authentication (instead of the global limit), then the same per-user Folio and publish limits as the UI.
-- **Logs**: Each call logs the tool, user id, token id and duration. Note content and tokens are never logged.
+
+### Adding an MCP app
+
+Only the gateway changes; Contracts, Auth and the Console pick a new app up on their own.
+
+1. Add an `App` to `mcpserver/apps.go`: name, title, the host (lane) it lives on, the project and permission an account needs, whether it has a folder limit, and its permissions (`<app>.<action>`, each with a label and description for the Console).
+2. Write the tools in `mcpserver/<app>.go` and return `toolset{...}.handler()` from a constructor, as `folio.go` does.
+3. In the app's routes, call `mcp.serve(r, mcpserver.<App>, <per-user limit>, <handler>)`. This registers `/mcp`, its OAuth metadata and the token checks.
+
+Contracts only checks the shape of permission names, so new ones need no release. The gateway refuses names no app defines. The Console reads the apps from `GET /tokens/apps`, and the session's `mcp_apps` decides whether it shows MCP Access.
 
 ### OAuth for MCP clients
 
-Clients that support MCP authorization only need the server URL. The flow is OAuth 2.1: authorization code with PKCE (`S256`) and rotating refresh tokens. The tokens are random strings that Auth stores as hashes.
+Clients that support MCP authorization only need the server URL. One authorization server on the Tools host signs clients in for every MCP app. The flow is OAuth 2.1: authorization code with PKCE (`S256`) and rotating refresh tokens. The tokens are random strings that Auth stores as hashes.
 
-| Path on `tools.<API_DOMAIN>` | Purpose |
+| Path | Purpose |
 | :--- | :--- |
-| `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` | Resource metadata; a `401` from `/mcp` points to it |
-| `/.well-known/oauth-authorization-server` (also with `/mcp`) | Server metadata |
-| `POST /oauth/register` | Dynamic client registration (20 per hour per IP) |
+| `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` on each MCP host | Resource metadata; a `401` from `/mcp` points to it |
+| `/.well-known/oauth-authorization-server` (also with `/mcp`) on each MCP host | Server metadata |
+| `POST /oauth/register` on the Tools host | Dynamic client registration (20 per hour per IP) |
 | `GET /oauth/authorize` | Checks the request and sends the browser to Console's `/connect` page |
 | `POST /oauth/token` | Exchanges a code or a refresh token |
 | `POST /oauth/revoke` | Ends the connection |
 
 - **Clients**: They can register themselves (with `none`, `client_secret_post` or `client_secret_basic`) or use a Client ID Metadata Document, an `https` URL used as the `client_id`. The gateway fetches that document from public addresses only, on port 443, without following redirects, and caches it for 10 minutes.
 - **Redirects**: `https`, app-specific schemes such as `cursor://`, and `http` on the local machine, where the port may differ from the registered one. Everything else must match exactly.
-- **Consent**: The user chooses permissions, folders and an expiry of at most a year in Console (`/connect/details`, `/connect/approve` and `/connect/deny` on the auth host, session only). A request waits in Redis for 10 minutes and can be answered once.
+- **Resource**: The `resource` a client sends picks the app, and only that app's permissions can be granted. Without it, the requested permissions decide, and the first app is the default.
+- **Consent**: The user chooses permissions, folders (for apps that have them) and an expiry of at most a year in Console (`/connect/details`, `/connect/approve` and `/connect/deny` on the auth host, session only). A request waits in Redis for 10 minutes and can be answered once.
 
 ## API summary
 
 The gateway implements a unified REST interface that orchestrates interactions for the platform:
 
-- **Auth routes**: Login, first login, logout, session check and revocation, password change, recovery codes, password reset, admin user and project management (`/admin/*`), cross-service user deletion and the orphaned-data report (below), API key management (`/key`, `/rotate-key`, `/key/revoke`, `/key/origins`), MCP access tokens (`/tokens`, `/tokens/add`, `/tokens/edit`, `/tokens/revoke`), and the OAuth consent page (`/connect/details`, `/connect/approve`, `/connect/deny`)
+- **Auth routes**: Login, first login, logout, session check and revocation, password change, recovery codes, password reset, admin user and project management (`/admin/*`), cross-service user deletion and the orphaned-data report (below), API key management (`/key`, `/rotate-key`, `/key/revoke`, `/key/origins`), MCP access tokens (`/tokens`, `/tokens/add`, `/tokens/edit`, `/tokens/revoke`, and `/tokens/apps`, which lists the MCP apps the account can use with their URLs and permissions), and the OAuth consent page (`/connect/details`, `/connect/approve`, `/connect/deny`)
 - **Portfolio routes**: Endpoints for managing user profiles, experiences, projects, messages, and technologies, plus the chatbot's model list (`/chat/models`) and visitor limit check (`/chat/allow`)
 - **Wallet routes**: Endpoints for managing financial transactions and balances
 - **Tools routes** (`tools.<API_DOMAIN>`, session only apart from `/mcp` and the [OAuth endpoints](#oauth-for-mcp-clients), `tools` project access): Folio notes (`/folio/*`, needs `tools.folio`; includes the encrypted-notes vault: `GET /folio/vault` answers `{"vault": {...}}` or `{}`, and `POST /folio/vault/setup`, `/folio/vault/update` and `/folio/vault/reset`; and publishing: `POST /folio/publish` `{"id"}` answers `{"public_id", "url"}` and `POST /folio/unpublish` `{"id"}`, both also needing `tools.folio-publish`, and `GET /folio/published` answers `{"publishing_enabled", "notes": [{"id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}`), Stencil patterns (`/stencil/*`, needs `tools.stencil`), and the administrator's note quotas (`/admin/folio/quota`, `/admin/folio/quota/edit`, which also takes an optional `max_published`) and published notes (`QUERY /admin/folio/published` `{"target_user_id"}`, `GET /admin/folio/published/all` answers `{"publishing_enabled", "notes": [{"user_id", "id", "public_id", "url", "title", "folder", "published_at", "outdated"}]}` for every user, newest first, `POST /admin/folio/unpublish` `{"target_user_id", "id"}`)

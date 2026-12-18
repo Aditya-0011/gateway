@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"slices"
 
 	"gateway/db"
 	rpc "gateway/grpc/calls"
@@ -23,6 +24,8 @@ type consentRequest struct {
 }
 
 type consentDetails struct {
+	App          string   `json:"app"`
+	AppTitle     string   `json:"app_title"`
 	Name         string   `json:"name"`
 	ClientHost   string   `json:"client_host,omitempty"`
 	RedirectKind string   `json:"redirect_kind"`
@@ -58,7 +61,8 @@ func (s *Server) ConsentDetails(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	details := consentDetails{Name: request.Client.Name, Scopes: request.Scopes}
+	resource := s.requestResource(request)
+	details := consentDetails{App: resource.App, AppTitle: resource.Name, Name: request.Client.Name, Scopes: request.Scopes}
 	details.RedirectKind, details.RedirectTo = describeRedirect(request.RedirectURI)
 	if isMetadataID(request.Client.ID) {
 		if u, err := url.Parse(request.Client.ID); err == nil {
@@ -73,8 +77,16 @@ func (s *Server) Approve(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	info := c.Locals("auth").(*schema.AuthInfo)
+	resource := s.requestResource(request)
+	if !resource.Usable(info.Identity) {
+		return fiber.NewError(fiber.StatusForbidden, "Your account can't use "+resource.Name)
+	}
+	if !subset(body.Scopes, resource.Scopes) {
+		return fiber.NewError(fiber.StatusBadRequest, "Those permissions don't belong to "+resource.Name)
+	}
 	in := &auth.AuthorizeOAuthClientRequest{
-		UserId:        int32(c.Locals("auth").(*schema.AuthInfo).UserID),
+		UserId:        int32(info.UserID),
 		ClientId:      request.Client.ID,
 		Name:          cleanName(body.Name),
 		RedirectUri:   request.RedirectURI,
@@ -113,4 +125,17 @@ func (s *Server) finish(c fiber.Ctx, id string, request authorization, params ur
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	return c.JSON(consentResult{RedirectURL: target})
+}
+
+func (s *Server) requestResource(request authorization) Resource {
+	for _, res := range s.cfg.Resources {
+		if res.App == request.Resource {
+			return res
+		}
+	}
+	return s.cfg.Resources[0]
+}
+
+func subset(scopes, allowed []string) bool {
+	return !slices.ContainsFunc(scopes, func(scope string) bool { return !slices.Contains(allowed, scope) })
 }

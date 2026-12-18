@@ -52,3 +52,15 @@ func (a *Authenticator) AccessToken(resourceMetadata string) fiber.Handler {
 		return c.Next()
 	}
 }
+
+func RequireScope(resourceMetadata string, scopes []string) fiber.Handler {
+	challenge := `Bearer error="insufficient_scope", scope="` + scopes[0] + `", resource_metadata="` + resourceMetadata + `"`
+	return func(c fiber.Ctx) error {
+		info, ok := authInfo(c)
+		if !ok || info.AccessToken == nil || !slices.ContainsFunc(info.AccessToken.Scopes, func(s string) bool { return slices.Contains(scopes, s) }) {
+			c.Set(fiber.HeaderWWWAuthenticate, challenge)
+			return fiber.NewError(fiber.StatusForbidden, "This token has no permissions for this server")
+		}
+		return c.Next()
+	}
+}

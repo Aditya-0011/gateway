@@ -10,6 +10,7 @@ import (
 	"gateway/grpc/clients"
 	"gateway/internal/config"
 	"gateway/internal/crypto"
+	"gateway/mcpserver"
 	"gateway/middlewares"
 	"gateway/oauth"
 
@@ -41,7 +42,12 @@ func Setup(app *fiber.App, cfg config.Config, store *db.Store, cl *clients.Clien
 	cookie := middlewares.NewSessionCookie(cfg.APIDomain, !cfg.Dev)
 	authn := middlewares.NewAuthenticator(store, cl.Auth, cookie, cfg.AllowedOrigins)
 
-	authz := oauth.New(oauth.Config{Issuer: cfg.ToolsURL(), ResourcePath: mcpPath, ConsoleURL: cfg.ConsoleURL}, store, cl.Auth, validator)
+	authz := oauth.New(oauth.Config{
+		Issuer:     cfg.URL("tools"),
+		ConsoleURL: cfg.ConsoleURL,
+		Resources:  mcpResources(cfg.Dev, cfg.URL),
+	}, store, cl.Auth, validator)
+	mcp := newMCPMount(cfg.Dev, store, authn, authz)
 
 	host := func(service string) fiber.Router {
 		if cfg.Dev {
@@ -51,9 +57,10 @@ func Setup(app *fiber.App, cfg config.Config, store *db.Store, cl *clients.Clien
 	}
 
 	authRoutes(host("auth"), store, cl, cookie, authn, authz, credentialLimiter(store), validator)
+	get(host("auth"), "/tokens/apps", chain{authn.Required(), middlewares.RequireSession(), requireMCP, mcpApps(cfg.Dev, cfg.URL)})
 	managerRoutes(host("manager"), store, cl, authn.Required(), middlewares.RequireProject("manager"), validator)
 	walletRoutes(host("wallet"), cl, authn.Required(), middlewares.RequireProject("wallet"), validator)
-	toolsRoutes(host("tools"), store, cl, authn.Required(), authn.AccessToken(authz.ResourceMetadataURL()), middlewares.RequireProject("tools"), validator)
+	toolsRoutes(host("tools"), store, cl, authn.Required(), middlewares.RequireProject("tools"), mcp, validator)
 
 	oauthRoutes(host("tools"), store, authz)
 
@@ -68,7 +75,7 @@ func GlobalLimiter(store *db.Store) fiber.Handler {
 		Window:  time.Minute,
 		Message: "Too many requests",
 		Skip: func(c fiber.Ctx) bool {
-			return c.Get(middlewares.APIKeyHeader) != "" || c.Path() == mcpPath
+			return c.Get(middlewares.APIKeyHeader) != "" || mcpserver.IsPath(c.Path())
 		},
 	}.Handler(store)
 }

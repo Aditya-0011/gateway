@@ -59,7 +59,7 @@ type listOutput struct {
 	Notes []noteInfo `json:"notes"`
 }
 
-func (s *session) listNotes(ctx context.Context, in listInput) (listOutput, error) {
+func (s *folio) listNotes(ctx context.Context, in listInput) (listOutput, error) {
 	res, err := s.client.ListNotes(ctx, &tools.SimpleRequest{UserId: s.userID})
 	if err != nil {
 		return listOutput{}, err
@@ -97,7 +97,7 @@ type readOutput struct {
 	NextOffset int      `json:"next_offset,omitempty" jsonschema:"present when more content follows"`
 }
 
-func (s *session) readNote(ctx context.Context, in readInput) (readOutput, error) {
+func (s *folio) readNote(ctx context.Context, in readInput) (readOutput, error) {
 	note, err := s.open(ctx, in.ID)
 	if err != nil {
 		return readOutput{}, err
@@ -118,7 +118,7 @@ type createInput struct {
 	Content string `json:"content" jsonschema:"the note's Markdown"`
 }
 
-func (s *session) createNote(ctx context.Context, in createInput) (noteInfo, error) {
+func (s *folio) createNote(ctx context.Context, in createInput) (noteInfo, error) {
 	folder := cleanFolder(in.Folder)
 	if !s.inScope(folder) {
 		return noteInfo{}, errFolder
@@ -137,7 +137,7 @@ type appendInput struct {
 	Content string `json:"content" jsonschema:"the Markdown to add"`
 }
 
-func (s *session) appendNote(ctx context.Context, in appendInput) (noteInfo, error) {
+func (s *folio) appendNote(ctx context.Context, in appendInput) (noteInfo, error) {
 	if strings.TrimSpace(in.Content) == "" {
 		return noteInfo{}, userError{"content is empty"}
 	}
@@ -156,7 +156,7 @@ type replaceInput struct {
 	NewText string `json:"new_text" jsonschema:"the text to put in its place"`
 }
 
-func (s *session) replaceInNote(ctx context.Context, in replaceInput) (noteInfo, error) {
+func (s *folio) replaceInNote(ctx context.Context, in replaceInput) (noteInfo, error) {
 	if in.OldText == "" {
 		return noteInfo{}, userError{"old_text is empty"}
 	}
@@ -178,7 +178,7 @@ type rewriteInput struct {
 	Content string `json:"content" jsonschema:"the note's new Markdown, in full"`
 }
 
-func (s *session) rewriteNote(ctx context.Context, in rewriteInput) (noteInfo, error) {
+func (s *folio) rewriteNote(ctx context.Context, in rewriteInput) (noteInfo, error) {
 	return s.edit(ctx, in.ID, func(note *tools.Note) (string, error) {
 		if current := note.GetSummary().GetVersion(); current != in.Version {
 			return "", userError{fmt.Sprintf("the note changed since you read it (now version %d); read it again first", current)}
@@ -193,7 +193,7 @@ type moveInput struct {
 	Folder *string `json:"folder,omitempty" jsonschema:"new folder path; omit to keep the current one, empty for the top level"`
 }
 
-func (s *session) moveNote(ctx context.Context, in moveInput) (noteInfo, error) {
+func (s *folio) moveNote(ctx context.Context, in moveInput) (noteInfo, error) {
 	if in.Title == nil && in.Folder == nil {
 		return noteInfo{}, userError{"give a new title, a new folder, or both"}
 	}
@@ -228,7 +228,7 @@ type publishOutput struct {
 	URL string `json:"url" jsonschema:"the public link"`
 }
 
-func (s *session) publishNote(ctx context.Context, in noteID) (publishOutput, error) {
+func (s *folio) publishNote(ctx context.Context, in noteID) (publishOutput, error) {
 	if _, err := s.open(ctx, in.ID); err != nil {
 		return publishOutput{}, err
 	}
@@ -246,7 +246,7 @@ type messageOutput struct {
 	Message string `json:"message"`
 }
 
-func (s *session) unpublishNote(ctx context.Context, in noteID) (messageOutput, error) {
+func (s *folio) unpublishNote(ctx context.Context, in noteID) (messageOutput, error) {
 	if _, err := s.open(ctx, in.ID); err != nil {
 		return messageOutput{}, err
 	}
@@ -257,7 +257,7 @@ func (s *session) unpublishNote(ctx context.Context, in noteID) (messageOutput, 
 	return messageOutput{Message: res.GetMessage()}, nil
 }
 
-func (s *session) open(ctx context.Context, id int32) (*tools.Note, error) {
+func (s *folio) open(ctx context.Context, id int32) (*tools.Note, error) {
 	if id <= 0 {
 		return nil, errNotFound
 	}
@@ -274,7 +274,7 @@ func (s *session) open(ctx context.Context, id int32) (*tools.Note, error) {
 	return note, nil
 }
 
-func (s *session) edit(ctx context.Context, id int32, change func(*tools.Note) (string, error)) (noteInfo, error) {
+func (s *folio) edit(ctx context.Context, id int32, change func(*tools.Note) (string, error)) (noteInfo, error) {
 	note, err := s.open(ctx, id)
 	if err != nil {
 		return noteInfo{}, err
@@ -305,7 +305,7 @@ func (s *session) edit(ctx context.Context, id int32, change func(*tools.Note) (
 	return infoFrom(res), nil
 }
 
-func (s *session) lock(ctx context.Context, id int32, editor string) (*tools.LockNoteResponse, error) {
+func (s *folio) lock(ctx context.Context, id int32, editor string) (*tools.LockNoteResponse, error) {
 	deadline := time.Now().Add(lockWait)
 	for {
 		lock, err := s.client.LockNote(ctx, &tools.LockNoteRequest{UserId: s.userID, Id: id, EditorId: editor, EditorLabel: editorLabel})
@@ -331,7 +331,7 @@ func (s *session) lock(ctx context.Context, id int32, editor string) (*tools.Loc
 	}
 }
 
-func (s *session) release(ctx context.Context, id int32, editor string) {
+func (s *folio) release(ctx context.Context, id int32, editor string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
 	if _, err := s.client.ReleaseNote(ctx, &tools.ReleaseNoteRequest{UserId: s.userID, Id: id, EditorId: editor}); err != nil {

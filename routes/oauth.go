@@ -24,10 +24,6 @@ func oauthRoutes(r fiber.Router, store *db.Store, authz *oauth.Server) {
 		Message: "Too many requests, try again in a minute",
 	}.Handler(store)
 
-	for _, suffix := range []string{"", mcpPath} {
-		get(r, oauth.ResourceMetadataPath+suffix, chain{authz.ResourceMetadata})
-		get(r, oauth.ServerMetadataPath+suffix, chain{authz.ServerMetadata})
-	}
 	post(r, oauth.RegisterPath, chain{registerLimit, authz.Register})
 	get(r, oauth.AuthorizePath, chain{authorizeLimit, authz.Authorize})
 	post(r, oauth.TokenPath, chain{authz.Token})

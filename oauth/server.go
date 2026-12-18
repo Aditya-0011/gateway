@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"gateway/db"
-	"gateway/mcpserver"
+	"gateway/schema"
 
 	"buf.build/go/protovalidate"
 	"github.com/Aditya-0011/common/contracts/go/auth"
@@ -44,10 +44,18 @@ var (
 	authMethods   = []string{"none", "client_secret_post", "client_secret_basic"}
 )
 
+type Resource struct {
+	App    string
+	Name   string
+	URL    string
+	Scopes []string
+	Usable func(schema.Identity) bool
+}
+
 type Config struct {
-	Issuer       string
-	ResourcePath string
-	ConsoleURL   string
+	Issuer     string
+	ConsoleURL string
+	Resources  []Resource
 }
 
 type Server struct {
@@ -62,20 +70,61 @@ func New(cfg Config, store *db.Store, client auth.AuthServiceClient, validator p
 	return &Server{cfg: cfg, store: store, auth: client, validator: validator, http: newMetadataClient()}
 }
 
-func (s *Server) resource() string { return s.cfg.Issuer + s.cfg.ResourcePath }
-
-func (s *Server) ResourceMetadataURL() string {
-	return s.cfg.Issuer + ResourceMetadataPath + s.cfg.ResourcePath
+func (s *Server) resource(app string) Resource {
+	for _, res := range s.cfg.Resources {
+		if res.App == app {
+			return res
+		}
+	}
+	panic("oauth: unknown resource " + app)
 }
 
-func (s *Server) ResourceMetadata(c fiber.Ctx) error {
-	return publicJSON(c, map[string]any{
-		"resource":                 s.resource(),
-		"resource_name":            "Folio",
-		"authorization_servers":    []string{s.cfg.Issuer},
-		"scopes_supported":         mcpserver.Scopes,
-		"bearer_methods_supported": []string{"header"},
-	})
+func splitURL(raw string) (origin, path string) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw, ""
+	}
+	return u.Scheme + "://" + u.Host, u.EscapedPath()
+}
+
+func ResourceMetadataPathFor(resourceURL string) string {
+	_, path := splitURL(resourceURL)
+	return ResourceMetadataPath + path
+}
+
+func (s *Server) ResourceMetadataURL(app string) string {
+	res := s.resource(app)
+	origin, _ := splitURL(res.URL)
+	return origin + ResourceMetadataPathFor(res.URL)
+}
+
+func (s *Server) ResourceMetadata(app string) fiber.Handler {
+	res := s.resource(app)
+	return func(c fiber.Ctx) error {
+		return publicJSON(c, map[string]any{
+			"resource":                 res.URL,
+			"resource_name":            res.Name,
+			"authorization_servers":    []string{s.cfg.Issuer},
+			"scopes_supported":         res.Scopes,
+			"bearer_methods_supported": []string{"header"},
+		})
+	}
+}
+
+func (s *Server) scopes() []string {
+	var all []string
+	for _, res := range s.cfg.Resources {
+		all = append(all, res.Scopes...)
+	}
+	return all
+}
+
+func (s *Server) resources() string {
+	urls := make([]string, 0, len(s.cfg.Resources))
+	for _, res := range s.cfg.Resources {
+		urls = append(urls, res.URL)
+	}
+	return strings.Join(urls, " or ")
 }
 
 func (s *Server) ServerMetadata(c fiber.Ctx) error {
@@ -85,7 +134,7 @@ func (s *Server) ServerMetadata(c fiber.Ctx) error {
 		"token_endpoint":                                 s.cfg.Issuer + TokenPath,
 		"registration_endpoint":                          s.cfg.Issuer + RegisterPath,
 		"revocation_endpoint":                            s.cfg.Issuer + RevokePath,
-		"scopes_supported":                               append(slices.Clone(mcpserver.Scopes), offlineAccess),
+		"scopes_supported":                               append(s.scopes(), offlineAccess),
 		"response_types_supported":                       responseTypes,
 		"response_modes_supported":                       []string{"query"},
 		"grant_types_supported":                          grantTypes,
@@ -161,6 +210,7 @@ type authorization struct {
 	RedirectURI string   `json:"redirect_uri"`
 	State       string   `json:"state"`
 	Challenge   string   `json:"challenge"`
+	Resource    string   `json:"resource"`
 	Scopes      []string `json:"scopes"`
 }
 
@@ -190,8 +240,11 @@ func (s *Server) Authorize(c fiber.Ctx) error {
 		RedirectURI: redirectURI,
 		State:       strings.Clone(c.Query("state")),
 		Challenge:   strings.Clone(c.Query("code_challenge")),
-		Scopes:      knownScopes(strings.Clone(c.Query("scope"))),
 	}
+	requested := strings.Fields(strings.Clone(c.Query("scope")))
+	resource, found := s.match(c.Query("resource"), requested)
+	request.Resource = resource.App
+	request.Scopes = knownScopes(resource, requested)
 	reject := func(code, description string) error {
 		if len(request.State) > maxStateLength {
 			request.State = ""
@@ -209,8 +262,8 @@ func (s *Server) Authorize(c fiber.Ctx) error {
 		return reject("unsupported_response_type", "response_type must be code")
 	case c.Query("code_challenge_method") != "S256" || !challengePattern.MatchString(request.Challenge):
 		return reject("invalid_request", "PKCE with code_challenge_method S256 is required")
-	case !s.validResource(c.Query("resource")):
-		return reject("invalid_target", "resource must be "+s.resource())
+	case !found:
+		return reject("invalid_target", "resource must be "+s.resources())
 	}
 
 	id, err := s.store.SaveAuthorization(c.Context(), request)
@@ -229,23 +282,35 @@ func (s *Server) answer(request authorization, params url.Values) (string, error
 	return withQuery(request.RedirectURI, params)
 }
 
-func (s *Server) validResource(raw string) bool {
+func (s *Server) match(raw string, requested []string) (Resource, bool) {
 	if raw == "" {
-		return true
+		for _, res := range s.cfg.Resources {
+			if slices.ContainsFunc(requested, func(scope string) bool { return slices.Contains(res.Scopes, scope) }) {
+				return res, true
+			}
+		}
+		return s.cfg.Resources[0], true
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return false
+		return Resource{}, false
 	}
+	origin := strings.ToLower(u.Scheme + "://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443"))
 	path := strings.TrimSuffix(u.EscapedPath(), "/")
-	return strings.EqualFold(u.Scheme+"://"+strings.TrimSuffix(strings.ToLower(u.Host), ":443"), s.cfg.Issuer) &&
-		(path == "" || path == s.cfg.ResourcePath)
+	for _, exact := range []bool{true, false} {
+		for _, res := range s.cfg.Resources {
+			resOrigin, resPath := splitURL(res.URL)
+			if origin == strings.ToLower(resOrigin) && ((exact && path == resPath) || (!exact && path == "")) {
+				return res, true
+			}
+		}
+	}
+	return Resource{}, false
 }
 
-func knownScopes(raw string) []string {
-	requested := strings.Fields(raw)
+func knownScopes(res Resource, requested []string) []string {
 	scopes := []string{}
-	for _, scope := range mcpserver.Scopes {
+	for _, scope := range res.Scopes {
 		if slices.Contains(requested, scope) {
 			scopes = append(scopes, scope)
 		}
@@ -256,8 +321,8 @@ func knownScopes(raw string) []string {
 func (s *Server) Token(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	id, secret := credentials(c)
-	if !s.validResource(c.FormValue("resource")) {
-		return fail(c, fiber.StatusBadRequest, "invalid_target", "resource must be "+s.resource())
+	if _, ok := s.match(c.FormValue("resource"), nil); !ok {
+		return fail(c, fiber.StatusBadRequest, "invalid_target", "resource must be "+s.resources())
 	}
 
 	var (

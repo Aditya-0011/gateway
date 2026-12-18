@@ -11,33 +11,26 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-var (
-	errInternal    = errors.New("something went wrong on the server")
-	errUnavailable = errors.New("Folio is unavailable right now, try again shortly")
-	errNotFound    = errors.New("note not found")
-	errEncrypted   = errors.New("this note is encrypted, so it isn't available here; it can only be opened in Folio")
-	errFolder      = errors.New("this connection isn't allowed to use that folder")
-)
+var errInternal = errors.New("something went wrong on the server")
 
 type userError struct{ message string }
 
 func (e userError) Error() string { return e.message }
 
-func toolError(ctx context.Context, tool string, err error) error {
+func unavailable(app App) error {
+	return userError{app.Title + " is unavailable right now, try again shortly"}
+}
+
+func toolError(ctx context.Context, app App, tool string, err error) error {
 	if err == nil {
 		return nil
 	}
 	if _, ok := errors.AsType[userError](err); ok {
 		return err
 	}
-	for _, known := range []error{errNotFound, errEncrypted, errFolder} {
-		if errors.Is(err, known) {
-			return err
-		}
-	}
 
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return errUnavailable
+		return unavailable(app)
 	}
 
 	st := status.Convert(err)
@@ -53,8 +46,8 @@ func toolError(ctx context.Context, tool string, err error) error {
 			return errors.New(st.Message())
 		}
 	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
-		return errUnavailable
+		return unavailable(app)
 	}
-	slog.LogAttrs(ctx, slog.LevelError, "mcp tool failed", slog.String("tool", tool), slog.Any("error", err))
+	slog.LogAttrs(ctx, slog.LevelError, "mcp tool failed", slog.String("app", app.Name), slog.String("tool", tool), slog.Any("error", err))
 	return errInternal
 }

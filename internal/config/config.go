@@ -108,11 +108,11 @@ func (c Config) Host(service string) string {
 	return service + "." + c.APIDomain
 }
 
-func (c Config) ToolsURL() string {
+func (c Config) URL(service string) string {
 	if c.Dev {
 		return "http://localhost:" + c.Port
 	}
-	return "https://" + c.Host("tools")
+	return "https://" + c.Host(service)
 }
 
 func envOr(key, fallback string) string {

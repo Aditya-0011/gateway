@@ -9,6 +9,7 @@ import (
 	"gateway/db"
 	rpc "gateway/grpc/calls"
 	"gateway/internal/wire"
+	"gateway/mcpserver"
 	"gateway/middlewares"
 	"gateway/schema"
 
@@ -65,12 +66,12 @@ func (h *Handlers) Login(c fiber.Ctx) error {
 	h.warn(c, "caching identity", h.store.CacheIdentity(c.Context(), identity))
 
 	h.cookie.Set(c, cookie)
-	return c.JSON(schema.SessionResponse{Identity: identity, SessionID: sid})
+	return c.JSON(schema.SessionResponse{Identity: identity, SessionID: sid, MCPApps: mcpserver.Usable(identity)})
 }
 
 func (h *Handlers) Session(c fiber.Ctx) error {
 	i := info(c)
-	return c.JSON(schema.SessionResponse{Identity: i.Identity, SessionID: i.SessionID})
+	return c.JSON(schema.SessionResponse{Identity: i.Identity, SessionID: i.SessionID, MCPApps: mcpserver.Usable(i.Identity)})
 }
 
 func (h *Handlers) Logout(c fiber.Ctx) error {
