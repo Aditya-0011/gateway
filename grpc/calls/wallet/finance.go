@@ -7,6 +7,7 @@ import (
 
 	"github.com/Aditya-0011/common/contracts/go/wallet"
 	"github.com/gofiber/fiber/v3"
+	"google.golang.org/grpc"
 )
 
 type FinanceCallsParams struct {
@@ -86,16 +87,16 @@ func (w *FinanceCallsParams) DeleteTransaction(c fiber.Ctx) error {
 func (w *FinanceCallsParams) ExportTransactions(c fiber.Ctx) error {
 	req := c.Locals("req").(*wallet.ExportTransactionsRequest)
 
-	res, err := rpc.Call(c, func(ctx context.Context) (*wallet.ExportTransactionsResponse, error) {
-		return w.client.ExportTransactions(ctx, req)
+	first, body, err := rpc.Stream(c, func(ctx context.Context) (grpc.ServerStreamingClient[wallet.ExportTransactionsChunk], error) {
+		return w.client.StreamTransactionsExport(ctx, req)
 	})
 	if err != nil {
 		return err
 	}
 
-	c.Set(fiber.HeaderContentDisposition, mime.FormatMediaType("attachment", map[string]string{"filename": res.GetFileName()}))
-	c.Set(fiber.HeaderContentType, res.GetContentType())
-	return c.Send(res.GetFileData())
+	c.Set(fiber.HeaderContentDisposition, mime.FormatMediaType("attachment", map[string]string{"filename": first.GetFileName()}))
+	c.Set(fiber.HeaderContentType, first.GetContentType())
+	return c.SendStream(body)
 }
 
 func (w *FinanceCallsParams) GetTransactionsUpdateHistory(c fiber.Ctx) error {
