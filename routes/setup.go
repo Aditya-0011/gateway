@@ -64,7 +64,7 @@ func Setup(app *fiber.App, cfg config.Config, store *db.Store, cl *clients.Clien
 
 	oauthRoutes(host("tools"), store, authz)
 
-	app.Use(notFoundHandler)
+	app.Use(unmatchedLimiter(store), notFoundHandler)
 	return nil
 }
 

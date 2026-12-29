@@ -2,6 +2,7 @@ package routes
 
 import (
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"net/http/httptest"
 	"os"
@@ -198,4 +199,68 @@ func randomToken() string {
 		b[i] = "abcdefghijklmnopqrstuvwxyz"[rand.IntN(26)]
 	}
 	return string(b)
+}
+
+func TestQuoteLimiter(t *testing.T) {
+	store := testStore(t)
+	app := fiber.New()
+	app.Get("/quote", func(c fiber.Ctx) error {
+		c.Locals("auth", &schema.AuthInfo{APIKey: true, KeyOrigins: []string{}})
+		return c.Next()
+	}, quoteLimiter(store), notFoundHandler)
+
+	do := func(visitor string) int {
+		req := httptest.NewRequest(fiber.MethodGet, "/quote", nil)
+		req.Header.Set(visitorIPHeader, visitor)
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode
+	}
+	first, second := randomClientIP(), randomClientIP()
+	for i := range 10 {
+		if got := do(first); got != fiber.StatusNotFound {
+			t.Fatalf("request %d: status = %d, want 404", i+1, got)
+		}
+	}
+	if got := do(first); got != fiber.StatusTooManyRequests {
+		t.Fatalf("request 11: status = %d, want 429", got)
+	}
+	if got := do(second); got != fiber.StatusNotFound {
+		t.Fatalf("another visitor: status = %d, want 404", got)
+	}
+}
+
+func TestUnmatchedLimiterIgnoresAPIKeyHeader(t *testing.T) {
+	store := testStore(t)
+	app := fiber.New(fiber.Config{
+		ProxyHeader:      fiber.HeaderXForwardedFor,
+		TrustProxy:       true,
+		TrustProxyConfig: fiber.TrustProxyConfig{Proxies: []string{"0.0.0.0"}},
+	})
+	ip := randomClientIP()
+	app.Use(GlobalLimiter(store))
+	app.Use(unmatchedLimiter(store), notFoundHandler)
+
+	for i := range 31 {
+		req := httptest.NewRequest(fiber.MethodGet, "/nope", nil)
+		req.Header.Set(fiber.HeaderXForwardedFor, ip)
+		req.Header.Set(middlewares.APIKeyHeader, "made-up")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fiber.StatusNotFound
+		if i == 30 {
+			want = fiber.StatusTooManyRequests
+		}
+		if res.StatusCode != want {
+			t.Fatalf("request %d: status = %d, want %d", i+1, res.StatusCode, want)
+		}
+	}
+}
+
+func randomClientIP() string {
+	return fmt.Sprintf("10.%d.%d.%d", rand.IntN(256), rand.IntN(256), rand.IntN(256))
 }

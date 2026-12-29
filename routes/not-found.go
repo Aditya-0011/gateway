@@ -2,6 +2,10 @@ package routes
 
 import (
 	"math/rand/v2"
+	"time"
+
+	"gateway/db"
+	"gateway/middlewares"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -39,6 +43,27 @@ var (
 		"This is why Stephen Hawkings chose some midgets over you.",
 	}
 )
+
+const quoteLimitMessage = "Limit reached. Stop spamming.:Screaming into the abyss won't make this page appear."
+
+func quoteLimiter(store *db.Store) fiber.Handler {
+	return middlewares.RateLimit{
+		Name:    "quote",
+		Limit:   10,
+		Window:  time.Minute,
+		Message: quoteLimitMessage,
+		By:      visitorSubject,
+	}.Handler(store)
+}
+
+func unmatchedLimiter(store *db.Store) fiber.Handler {
+	return middlewares.RateLimit{
+		Name:    "unmatched",
+		Limit:   30,
+		Window:  time.Minute,
+		Message: quoteLimitMessage,
+	}.Handler(store)
+}
 
 func notFoundHandler(c fiber.Ctx) error {
 	prefix := unmatchedRoutesErrorPrefixes[rand.IntN(len(unmatchedRoutesErrorPrefixes))]

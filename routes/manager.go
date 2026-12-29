@@ -93,6 +93,8 @@ func managerRoutes(r fiber.Router, store *db.Store, cl *clients.Clients, authent
 		return c.SendStatus(fiber.StatusNoContent)
 	}))
 
+	get(r, "/quote", public.then(quoteLimiter(store), notFoundHandler))
+
 	get(r, "/message/list", owner.then(middlewares.Validate[*manager.SimpleRequest](v), portfolio.GetMessages))
 	post(r, "/message/add", public.then(messageVisitorLimit, messageOwnerLimit, middlewares.Validate[*manager.AddMessageRequest](v), portfolio.AddMessage))
 	post(r, "/message/delete", owner.then(middlewares.Validate[*manager.DeleteMessageRequest](v), portfolio.DeleteMessage))
