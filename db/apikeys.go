@@ -21,13 +21,6 @@ const (
 
 var ErrOriginsNotLoaded = errors.New("key origins not loaded")
 
-var originAllowedScript = driver.NewScript(`
-	if redis.call("EXISTS", KEYS[1]) == 0 then
-		return -1
-	end
-	return redis.call("SISMEMBER", KEYS[1], ARGV[1])
-`)
-
 func apiKeyPointer(userID int) string { return userTag(userID) + "apikey" }
 
 func (s *Store) GetAPIKey(ctx context.Context, keyHash string) (schema.APIKeyIdentity, error) {

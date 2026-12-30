@@ -23,6 +23,7 @@ This section explains the technologies and physical layout of the gateway.
 ### Project structure
 
 - `db/`: Database and cache connection logic
+  - `db/scripts/`: Redis Lua scripts, embedded into the binary at build time by `db/scripts.go`. `types/redis.lua` and `.luarc.json` only help the editor (Lua 5.1, `redis`, `KEYS`, `ARGV`)
 - `grpc/`: Setup and clients for communicating with backend gRPC services
 - `mcpserver/`: The MCP core (token checks, tool registration, logging and error handling) and the apps built on it, currently Folio; `apps.go` lists each app's host, permissions and access rule
 - `middlewares/`: Custom Fiber HTTP interceptors
@@ -180,8 +181,10 @@ air
 GATEWAY_TEST_REDIS_URL="redis://127.0.0.1:6379/0" go test ./...
 ```
 
-Never point them at a real Redis.
+Never point them at a real Redis. Use an empty one: several runs within a minute reach the gateway's own rate limits and fail with 429.
 
 ## Deployment
+
+The deploy workflow first runs the tests (`.github/workflows/test.yml`) against a fresh Redis and stops if they fail. They don't run on pushes.
 
 The service is containerized and deployed by a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`), which builds the image and runs it with Podman on the edge box, where HAProxy terminates TLS in front of it. The deploy step checks the box's SSH host key against the `VM_SSH_FINGERPRINT` repository secret (the SHA256 fingerprint `ssh-keygen -lf` prints for the box's ECDSA host key, or RSA, then Ed25519, if it has none) and also needs `VM_IP`, `VM_USER`, `VM_KEY` and `PAT_TOKEN`. The container runs with `--restart always`, so the rootless `podman-restart` user service brings it back after a reboot. That needs a one-time setup on the box: `sudo loginctl enable-linger <user>` and `systemctl --user enable --now podman-restart.service`.
