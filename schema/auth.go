@@ -73,6 +73,7 @@ func APIKeyIdentityFrom(id *auth.Identity, origins []string) APIKeyIdentity {
 
 type AccessToken struct {
 	ID      int
+	Name    string
 	Scopes  []string
 	Folders []string
 }

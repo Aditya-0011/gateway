@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -47,6 +48,19 @@ type memoryFolio struct {
 	owner int32
 	notes map[int32]*tools.Note
 	locks map[int32]*tools.NoteLock
+	saves []*tools.SaveNoteRequest
+	finds []*tools.SearchNotesRequest
+}
+
+func (f *memoryFolio) SearchNotes(_ context.Context, in *tools.SearchNotesRequest, _ ...grpc.CallOption) (*tools.SearchNotesResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.finds = append(f.finds, in)
+	res := &tools.SearchNotesResponse{}
+	for _, id := range slices.Sorted(maps.Keys(f.notes)) {
+		res.Matches = append(res.Matches, &tools.NoteMatch{Note: f.notes[id].GetSummary(), Snippet: "one \x02two\x03"})
+	}
+	return res, nil
 }
 
 func (f *memoryFolio) note(user, id int32) (*tools.Note, error) {
@@ -116,6 +130,7 @@ func (f *memoryFolio) SaveNote(_ context.Context, in *tools.SaveNoteRequest, _ .
 	if f.locks[in.GetId()].GetEditorId() != in.GetEditorId() || n.GetSummary().GetVersion() != in.GetVersion() {
 		return nil, status.Error(codes.Aborted, "This note was changed elsewhere.")
 	}
+	f.saves = append(f.saves, in)
 	n.Content = in.GetContent()
 	n.Summary.Version++
 	return n.GetSummary(), nil
@@ -198,7 +213,7 @@ func (a *mcpApp) token(name string, permissions, scopes, folders []string) beare
 	a.auth.mu.Lock()
 	defer a.auth.mu.Unlock()
 	a.auth.tokens[name] = &auth.AccessTokenIdentity{
-		TokenId: 1, Scopes: scopes, Folders: folders,
+		TokenId: 1, Name: "Name of " + name, Scopes: scopes, Folders: folders,
 		Identity: &auth.Identity{UserId: a.folio.owner, Role: auth.Role_ROLE_TENANT, Projects: []string{"tools"}, Permissions: permissions},
 	}
 	return bearer(name)
@@ -259,6 +274,8 @@ var (
 func TestMCPToolsFollowPermissions(t *testing.T) {
 	a := newMCPApp(t)
 	calls := map[string]map[string]any{
+		"get_context":     {},
+		"search_notes":    {"query": "one"},
 		"list_notes":      {},
 		"read_note":       {"id": 1},
 		"create_note":     {"title": "New", "content": "x"},
@@ -276,12 +293,12 @@ func TestMCPToolsFollowPermissions(t *testing.T) {
 		scopes      []string
 		want        []string
 	}{
-		{"read", folioOnly, []string{"folio.read"}, []string{"list_notes", "read_note"}},
+		{"read", folioOnly, []string{"folio.read"}, []string{"get_context", "list_notes", "read_note", "search_notes"}},
 		{"create", folioOnly, []string{"folio.create"}, []string{"create_note"}},
 		{"edit", folioOnly, []string{"folio.edit"}, edit},
 		{"organise", folioOnly, []string{"folio.organise"}, []string{"move_note"}},
 		{"publish", publisher, []string{"folio.publish"}, []string{"publish_note", "unpublish_note"}},
-		{"publish without the account permission", folioOnly, []string{"folio.read", "folio.publish"}, []string{"list_notes", "read_note"}},
+		{"publish without the account permission", folioOnly, []string{"folio.read", "folio.publish"}, []string{"get_context", "list_notes", "read_note", "search_notes"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -293,7 +310,7 @@ func TestMCPToolsFollowPermissions(t *testing.T) {
 			var got []string
 			for _, tool := range list.Tools {
 				got = append(got, tool.Name)
-				if tool.Annotations == nil || tool.Annotations.ReadOnlyHint != (tool.Name == "list_notes" || tool.Name == "read_note") {
+				if tool.Annotations == nil || tool.Annotations.ReadOnlyHint != slices.Contains([]string{"get_context", "list_notes", "read_note", "search_notes"}, tool.Name) {
 					t.Errorf("%s has wrong annotations", tool.Name)
 				}
 			}
@@ -393,6 +410,118 @@ func TestMCPEditing(t *testing.T) {
 	part = wantOK(t, cs, "read_note", map[string]any{"id": 5, "offset": 5})
 	if part["content"] != " wörld" || part["next_offset"] != nil {
 		t.Fatalf("second part = %v", part)
+	}
+}
+
+func TestMCPEditsKeepHistory(t *testing.T) {
+	a := newMCPApp(t)
+	cs := a.connect(t, a.token("claude", folioOnly, allScopes, nil))
+	wantOK(t, cs, "append_to_note", map[string]any{"id": 1, "content": "end"})
+	wantOK(t, cs, "replace_in_note", map[string]any{"id": 1, "old_text": "end", "new_text": "fin"})
+	wantOK(t, cs, "rewrite_note", map[string]any{"id": 1, "version": 3, "content": "fresh"})
+	if len(a.folio.saves) != 3 {
+		t.Fatalf("%d saves, want 3", len(a.folio.saves))
+	}
+	for _, save := range a.folio.saves {
+		if !save.GetHistory() || save.GetSource() != "Name of claude" {
+			t.Fatalf("save history = %v, source = %q", save.GetHistory(), save.GetSource())
+		}
+	}
+}
+
+func TestMCPSearch(t *testing.T) {
+	a := newMCPApp(t)
+	all := a.connect(t, a.token("all", folioOnly, allScopes, nil))
+	limited := a.connect(t, a.token("limited", folioOnly, allScopes, []string{"AI/Deep", "Private"}))
+
+	ids := func(out map[string]any) []int {
+		var got []int
+		for _, n := range out["notes"].([]any) {
+			note := n.(map[string]any)
+			if note["extract"] != "one two" {
+				t.Fatalf("extract = %q", note["extract"])
+			}
+			got = append(got, int(note["id"].(float64)))
+		}
+		return got
+	}
+	for _, c := range []struct {
+		name    string
+		cs      *mcp.ClientSession
+		folder  string
+		folders []string
+		want    []int
+	}{
+		{"no limits, encrypted note dropped", all, "", nil, []int{1, 2, 4, 5}},
+		{"one folder", all, "/AI/", []string{"AI"}, []int{1, 2, 4, 5}},
+		{"limited connection", limited, "", []string{"AI/Deep", "Private"}, []int{2, 5}},
+		{"folder above an allowed one", limited, "AI", []string{"AI/Deep"}, []int{2, 5}},
+		{"folder inside an allowed one", limited, "Private/Old", []string{"Private/Old"}, []int{2, 5}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := ids(wantOK(t, c.cs, "search_notes", map[string]any{"query": " two ", "folder": c.folder}))
+			sent := a.folio.finds[len(a.folio.finds)-1]
+			if !slices.Equal(got, c.want) || !slices.Equal(sent.GetFolders(), c.folders) || sent.GetTyping() || sent.GetQuery() != "two" {
+				t.Fatalf("ids = %v, sent %v", got, sent)
+			}
+		})
+	}
+
+	before := len(a.folio.finds)
+	if got := ids(wantOK(t, limited, "search_notes", map[string]any{"query": "two", "folder": "AIRPORT"})); len(got) != 0 {
+		t.Fatalf("a folder outside the limit returned %v", got)
+	}
+	wantError(t, all, "search_notes", map[string]any{"query": " x "}, "2 to 200")
+	wantError(t, all, "search_notes", map[string]any{"query": strings.Repeat("x", 201)}, "2 to 200")
+	if len(a.folio.finds) != before {
+		t.Fatal("a refused search still reached the service")
+	}
+}
+
+func TestMCPStartHere(t *testing.T) {
+	a := newMCPApp(t)
+	a.folio.notes[10] = newNote(10, "", "Start Here", "be brief", false)
+	a.folio.notes[11] = newNote(11, "AI", "start here", strings.Repeat("é", 20_001), false)
+	a.folio.notes[12] = newNote(12, "AI/Deep", "Start Here", "too deep", false)
+	a.folio.notes[13] = newNote(13, "Private", "Start Here", "fv1.secret", true)
+
+	found := func(cs *mcp.ClientSession) (map[int]map[string]any, []int) {
+		out := wantOK(t, cs, "get_context", nil)
+		notes := map[int]map[string]any{}
+		for _, n := range out["start_here"].([]any) {
+			note := n.(map[string]any)
+			notes[int(note["id"].(float64))] = note
+		}
+		var recent []int
+		for _, n := range out["recent"].([]any) {
+			recent = append(recent, int(n.(map[string]any)["id"].(float64)))
+		}
+		slices.Sort(recent)
+		return notes, recent
+	}
+
+	all := a.connect(t, a.token("all", folioOnly, allScopes, nil))
+	notes, recent := found(all)
+	if len(notes) != 1 || notes[10]["content"] != "be brief" || notes[10]["more"] != nil || !slices.Equal(recent, []int{1, 2, 4, 5}) {
+		t.Fatalf("context = %v, recent %v", notes, recent)
+	}
+	notes, recent = found(a.connect(t, a.token("limited", folioOnly, allScopes, []string{"AI", "Private"})))
+	if len(notes) != 1 || notes[11]["more"] != true || len([]rune(notes[11]["content"].(string))) != 20_000 || !slices.Equal(recent, []int{1, 2, 5}) {
+		t.Fatalf("limited context has %d notes, recent %v", len(notes), recent)
+	}
+
+	const refused = "written by the user"
+	for _, id := range []int{10, 11, 12} {
+		wantError(t, all, "append_to_note", map[string]any{"id": id, "content": "x"}, refused)
+		wantError(t, all, "replace_in_note", map[string]any{"id": id, "old_text": "e", "new_text": "x"}, refused)
+		wantError(t, all, "rewrite_note", map[string]any{"id": id, "version": 1, "content": "x"}, refused)
+		wantError(t, all, "move_note", map[string]any{"id": id, "title": "Old"}, refused)
+	}
+	wantError(t, all, "move_note", map[string]any{"id": 1, "title": "START  here"}, refused)
+	wantError(t, all, "create_note", map[string]any{"title": " Start Here ", "content": "x"}, refused)
+	wantOK(t, all, "read_note", map[string]any{"id": 10})
+	if len(a.folio.saves) != 0 || len(a.folio.locks) != 0 {
+		t.Fatalf("saves %v, locks %v", a.folio.saves, a.folio.locks)
 	}
 }
 

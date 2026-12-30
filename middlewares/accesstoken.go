@@ -45,6 +45,7 @@ func (a *Authenticator) AccessToken(resourceMetadata string) fiber.Handler {
 			Identity: schema.IdentityFrom(res.GetIdentity()),
 			AccessToken: &schema.AccessToken{
 				ID:      int(res.GetTokenId()),
+				Name:    res.GetName(),
 				Scopes:  res.GetScopes(),
 				Folders: res.GetFolders(),
 			},

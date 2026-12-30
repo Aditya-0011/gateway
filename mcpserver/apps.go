@@ -52,7 +52,7 @@ var Folio = App{
 	DevPath:    Path,
 	Folders:    true,
 	Scopes: []Scope{
-		{Name: FolioRead, Label: "Read", Description: "List notes and read their content"},
+		{Name: FolioRead, Label: "Read", Description: "List, search and read notes"},
 		{Name: FolioCreate, Label: "Create", Description: "Add new notes"},
 		{Name: FolioEdit, Label: "Edit", Description: "Append, replace a passage or rewrite a note"},
 		{Name: FolioOrganise, Label: "Organise", Description: "Rename notes and move them between folders"},

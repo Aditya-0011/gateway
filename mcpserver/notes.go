@@ -67,13 +67,9 @@ func (s *folio) listNotes(ctx context.Context, in listInput) (listOutput, error)
 
 	folder := cleanFolder(in.Folder)
 	title := strings.ToLower(strings.TrimSpace(in.Title))
-	matches := slices.DeleteFunc(slices.Clone(res.GetNotes()), func(n *tools.NoteSummary) bool {
-		return n.GetEncrypted() || !s.inScope(n.GetFolder()) ||
-			(folder != "" && !within(n.GetFolder(), folder)) ||
+	matches := slices.DeleteFunc(s.visible(res.GetNotes()), func(n *tools.NoteSummary) bool {
+		return (folder != "" && !within(n.GetFolder(), folder)) ||
 			(title != "" && !strings.Contains(strings.ToLower(n.GetTitle()), title))
-	})
-	slices.SortStableFunc(matches, func(a, b *tools.NoteSummary) int {
-		return cmp.Or(b.GetUpdatedAt().AsTime().Compare(a.GetUpdatedAt().AsTime()), cmp.Compare(a.GetId(), b.GetId()))
 	})
 
 	start := min(max(in.Offset, 0), len(matches))
@@ -83,6 +79,16 @@ func (s *folio) listNotes(ctx context.Context, in listInput) (listOutput, error)
 		out.Notes = append(out.Notes, infoFrom(n))
 	}
 	return out, nil
+}
+
+func (s *folio) visible(all []*tools.NoteSummary) []*tools.NoteSummary {
+	notes := slices.DeleteFunc(slices.Clone(all), func(n *tools.NoteSummary) bool {
+		return n.GetEncrypted() || !s.inScope(n.GetFolder())
+	})
+	slices.SortStableFunc(notes, func(a, b *tools.NoteSummary) int {
+		return cmp.Or(b.GetUpdatedAt().AsTime().Compare(a.GetUpdatedAt().AsTime()), cmp.Compare(a.GetId(), b.GetId()))
+	})
+	return notes
 }
 
 type readInput struct {
@@ -122,6 +128,9 @@ func (s *folio) createNote(ctx context.Context, in createInput) (noteInfo, error
 	folder := cleanFolder(in.Folder)
 	if !s.inScope(folder) {
 		return noteInfo{}, errFolder
+	}
+	if isStartHere(in.Title) {
+		return noteInfo{}, errStartHere
 	}
 	res, err := s.client.CreateNote(ctx, &tools.CreateNoteRequest{
 		UserId: s.userID, Folder: folder, Title: strings.TrimSpace(in.Title), Content: in.Content,
@@ -213,6 +222,9 @@ func (s *folio) moveNote(ctx context.Context, in moveInput) (noteInfo, error) {
 	if !s.inScope(req.Folder) {
 		return noteInfo{}, errFolder
 	}
+	if isStartHere(note.GetSummary().GetTitle()) || isStartHere(req.Title) {
+		return noteInfo{}, errStartHere
+	}
 	res, err := s.client.RenameNote(ctx, req)
 	if err != nil {
 		return noteInfo{}, err
@@ -279,6 +291,9 @@ func (s *folio) edit(ctx context.Context, id int32, change func(*tools.Note) (st
 	if err != nil {
 		return noteInfo{}, err
 	}
+	if isStartHere(note.GetSummary().GetTitle()) {
+		return noteInfo{}, errStartHere
+	}
 
 	editor := uuid.NewV7().String()
 	lock, err := s.lock(ctx, id, editor)
@@ -292,12 +307,16 @@ func (s *folio) edit(ctx context.Context, id int32, change func(*tools.Note) (st
 			return noteInfo{}, err
 		}
 	}
+	if isStartHere(note.GetSummary().GetTitle()) {
+		return noteInfo{}, errStartHere
+	}
 	content, err := change(note)
 	if err != nil {
 		return noteInfo{}, err
 	}
 	res, err := s.client.SaveNote(ctx, &tools.SaveNoteRequest{
 		UserId: s.userID, Id: id, EditorId: editor, Version: note.GetSummary().GetVersion(), Content: content,
+		History: true, Source: cmp.Or(s.info.AccessToken.Name, editorLabel),
 	})
 	if err != nil {
 		return noteInfo{}, err

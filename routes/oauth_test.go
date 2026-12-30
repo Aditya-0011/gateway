@@ -296,7 +296,7 @@ func TestOAuthWithOfficialClient(t *testing.T) {
 			}
 			defer cs.Close()
 			listed, err := cs.ListTools(t.Context(), nil)
-			if err != nil || len(listed.Tools) != 2 {
+			if err != nil || len(listed.Tools) != 4 {
 				t.Fatalf("tools: %v, err %v", listed, err)
 			}
 			wantOK(t, cs, "read_note", map[string]any{"id": 1})

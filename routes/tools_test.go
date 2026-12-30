@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -47,7 +48,24 @@ func (fakeFolio) ListNotes(context.Context, *tools.SimpleRequest, ...grpc.CallOp
 }
 
 func (fakeFolio) SaveNote(_ context.Context, in *tools.SaveNoteRequest, _ ...grpc.CallOption) (*tools.NoteSummary, error) {
-	return &tools.NoteSummary{Id: in.GetId(), Version: in.GetVersion() + 1, Encrypted: in.GetEncrypted()}, nil
+	return &tools.NoteSummary{Id: in.GetId(), Version: in.GetVersion() + 1, Encrypted: in.GetEncrypted(), Title: fmt.Sprintf("history=%t source=%q", in.GetHistory(), in.GetSource())}, nil
+}
+
+func (fakeFolio) SearchNotes(_ context.Context, in *tools.SearchNotesRequest, _ ...grpc.CallOption) (*tools.SearchNotesResponse, error) {
+	body, err := protojson.Marshal(in)
+	return &tools.SearchNotesResponse{Matches: []*tools.NoteMatch{{Snippet: string(body)}}}, err
+}
+
+func (fakeFolio) ListNoteVersions(_ context.Context, in *tools.ListNoteVersionsRequest, _ ...grpc.CallOption) (*tools.ListNoteVersionsResponse, error) {
+	return &tools.ListNoteVersionsResponse{Versions: []*tools.NoteVersion{{Id: in.GetId(), Size: in.GetUserId()}}}, nil
+}
+
+func (fakeFolio) GetNoteVersion(_ context.Context, in *tools.GetNoteVersionRequest, _ ...grpc.CallOption) (*tools.GetNoteVersionResponse, error) {
+	return &tools.GetNoteVersionResponse{Summary: &tools.NoteVersion{Id: in.GetVersionId(), Size: in.GetUserId()}}, nil
+}
+
+func (fakeFolio) RestoreNoteVersion(_ context.Context, in *tools.RestoreNoteVersionRequest, _ ...grpc.CallOption) (*tools.NoteSummary, error) {
+	return &tools.NoteSummary{Id: in.GetId(), Version: in.GetVersion() + 1, Size: in.GetUserId()}, nil
 }
 
 func (fakeFolio) CreateNote(_ context.Context, in *tools.CreateNoteRequest, _ ...grpc.CallOption) (*tools.NoteSummary, error) {
@@ -384,6 +402,56 @@ func TestFolioEncryptedFlag(t *testing.T) {
 				t.Fatalf("encrypted = %v, want %v (%s)", res["encrypted"], tt.want, body)
 			}
 		})
+	}
+}
+
+func TestBrowserSaveCannotSetHistory(t *testing.T) {
+	a := newToolsApp(t)
+	status, body := a.call(t, "folio", fiber.MethodPost, "tools.api.example.com", "/folio/save",
+		`{"id":1,"editor_id":"019ac0de-4a7d-7f53-9a51-0f3c7d2e8b11","version":1,"content":"hi","history":true,"source":"Claude"}`)
+	var res map[string]any
+	if err := json.Unmarshal(body, &res); status != fiber.StatusOK || err != nil || res["title"] != `history=false source=""` {
+		t.Fatalf("status %d body %s err %v", status, body, err)
+	}
+}
+
+func TestFolioSearchAndHistoryRoutes(t *testing.T) {
+	a := newToolsApp(t)
+	const host = "tools.api.example.com"
+	requests := []struct {
+		method, path, body, bad string
+	}{
+		{fiber.MethodQuery, "/folio/search", `{"query":" cert ","typing":false,"folders":["Private"],"user_id":99}`, `{"query":" c "}`},
+		{fiber.MethodQuery, "/folio/versions", `{"id":3}`, `{}`},
+		{fiber.MethodQuery, "/folio/version", `{"id":3,"version_id":4}`, `{"id":3}`},
+		{fiber.MethodPost, "/folio/version/restore", `{"id":3,"version_id":4,"version":2}`, `{"id":3,"version_id":4}`},
+	}
+	for _, r := range requests {
+		t.Run(r.path, func(t *testing.T) {
+			for user, want := range map[string]int{"folio": fiber.StatusOK, "admin": fiber.StatusOK, "stencil": fiber.StatusForbidden, "": fiber.StatusUnauthorized} {
+				if got := a.do(t, user, r.method, host, r.path, r.body); got != want {
+					t.Errorf("%q: status = %d, want %d", user, got, want)
+				}
+			}
+			if got := a.do(t, "folio", r.method, host, r.path, r.bad); got != fiber.StatusBadRequest {
+				t.Errorf("bad request: status = %d", got)
+			}
+		})
+	}
+
+	_, body := a.call(t, "folio", fiber.MethodQuery, host, "/folio/search", requests[0].body)
+	var res struct {
+		Matches []struct{ Snippet string }
+	}
+	if err := json.Unmarshal(body, &res); err != nil || len(res.Matches) != 1 {
+		t.Fatalf("%s %v", body, err)
+	}
+	var sent map[string]any
+	if err := json.Unmarshal([]byte(res.Matches[0].Snippet), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent["query"] != "cert" || sent["typing"] != true || sent["folders"] != nil || sent["userId"] == float64(99) {
+		t.Fatalf("sent %v", sent)
 	}
 }
 

@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	buf.build/go/protovalidate v1.4.1
-	github.com/Aditya-0011/common/contracts/go v0.0.0-20261228062411-ca2e4d5469a7
+	github.com/Aditya-0011/common/contracts/go v0.0.0-20261230071423-32e1d1904f94
 	github.com/bytedance/sonic v1.16.0
 	github.com/gofiber/fiber/v3 v3.8.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
@@ -24,10 +24,10 @@ require (
 	github.com/bytedance/gopkg v0.2.0 // indirect
 	github.com/bytedance/sonic/loader v0.5.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/cloudwego/base64x v0.1.7 // indirect
+	github.com/cloudwego/base64x v0.1.8 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
-	github.com/gofiber/schema v1.11.4 // indirect
-	github.com/gofiber/utils/v2 v2.6.7 // indirect
+	github.com/gofiber/schema v1.11.5 // indirect
+	github.com/gofiber/utils/v2 v2.7.0 // indirect
 	github.com/google/jsonschema-go v0.4.4 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect

@@ -40,6 +40,7 @@ func (h *FolioCallsParams) CreateNote(c fiber.Ctx) error {
 
 func (h *FolioCallsParams) SaveNote(c fiber.Ctx) error {
 	req := c.Locals("req").(*tools.SaveNoteRequest)
+	req.History, req.Source = false, ""
 	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.NoteSummary, error) {
 		return h.client.SaveNote(ctx, req)
 	})
@@ -56,6 +57,35 @@ func (h *FolioCallsParams) DeleteNote(c fiber.Ctx) error {
 	req := c.Locals("req").(*tools.DeleteNoteRequest)
 	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.SimpleResponse, error) {
 		return h.client.DeleteNote(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) SearchNotes(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.SearchNotesRequest)
+	req.Typing, req.Folders = true, nil
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.SearchNotesResponse, error) {
+		return h.client.SearchNotes(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) ListNoteVersions(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.ListNoteVersionsRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.ListNoteVersionsResponse, error) {
+		return h.client.ListNoteVersions(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) GetNoteVersion(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.GetNoteVersionRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.GetNoteVersionResponse, error) {
+		return h.client.GetNoteVersion(ctx, req)
+	})
+}
+
+func (h *FolioCallsParams) RestoreNoteVersion(c fiber.Ctx) error {
+	req := c.Locals("req").(*tools.RestoreNoteVersionRequest)
+	return rpc.CallWithJSON(c, func(ctx context.Context) (*tools.NoteSummary, error) {
+		return h.client.RestoreNoteVersion(ctx, req)
 	})
 }
 
