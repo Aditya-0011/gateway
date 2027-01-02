@@ -2,7 +2,7 @@
 
 A high-performance HTTP perimeter gateway written in Go using the Fiber framework.
 
-[![Go Version](https://img.shields.io/badge/Go-%3E%3D1.27.4-00add8?style=flat-square&logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-%3E%3D1.27.5-00add8?style=flat-square&logo=go)](https://go.dev/)
 [![Fiber](https://img.shields.io/badge/Fiber-Framework-244c5a?style=flat-square)](https://gofiber.io/)
 [![Redis](https://img.shields.io/badge/Database-Redis-DC382D?style=flat-square&logo=redis)](https://redis.io/)
 
@@ -16,7 +16,7 @@ This section explains the technologies and physical layout of the gateway.
 
 - **Framework**: `github.com/gofiber/fiber/v3` for HTTP routing
 - **Middlewares**: panic recovery, CORS, security headers, rate limiting, authentication with an Origin check for cookie sessions, and request validation
-- **Storage**: Connects to Redis for cookie sessions (`session:{u<id>}:<sid>`, 15-minute idle timeout, 12-hour maximum lifetime), cached identities (`session:{u<id>}:authz`, 10 minutes), cached API keys (`apikey:<hash>`, 5 minutes; least privilege: only the user id, a tenant role, the `manager` project when the owner can open it, and the key's origins, never the email, permissions or administrator role), the set of users with cached entries (`authz:users`, 15 minutes, refreshed on every write), API key origins (`cors:key-origins`, 5 minutes), and the sliding-window rate limiter (`ratelimit:*`)
+- **Storage**: Connects to Redis for cookie sessions (`session:{u<id>}:<sid>`, 15-minute idle timeout, 12-hour maximum lifetime), cached identities (`session:{u<id>}:authz`, 10 minutes), cached API keys (`apikey:<hash>`, 5 minutes; least privilege: only the user id, a tenant role, the `manager` project when the owner can open it, and the key's origins, never the email, permissions or administrator role), the set of users with cached entries (`authz:users`, 15 minutes, refreshed on every write), API key origins (`cors:key-origins`, 5 minutes), and the sliding-window rate limiter (`ratelimit:*`). The connection pool keeps 5 to 10 idle connections and uses the oldest first, so the health check that runs every 5 seconds keeps them all open and a burst of requests does not wait for new TLS connections. Keep the minimum below the maximum, and the maximum times 5 seconds below the 60-second idle limit
 - **gRPC clients**: Maintains persistent connections to internal services
 - **Logging**: Idiomatic structured logging via `log/slog`
 
@@ -131,7 +131,7 @@ This section explains how to run the gateway locally.
 
 ### Prerequisites
 
-- [Go](https://golang.org/dl/) 1.27.4 or higher
+- [Go](https://golang.org/dl/) 1.27.5 or higher
 - A running [Redis](https://redis.io/download/) server
 - Running instances of internal gRPC services (`auth`, `manager`, `wallet`, `tools`)
 
@@ -187,4 +187,4 @@ Never point them at a real Redis. Use an empty one: several runs within a minute
 
 The deploy workflow first runs the tests (`.github/workflows/test.yml`) against a fresh Redis and stops if they fail. They don't run on pushes.
 
-The service is containerized and deployed by a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`), which builds the image and runs it with Podman on the edge box, where HAProxy terminates TLS in front of it. The deploy step checks the box's SSH host key against the `VM_SSH_FINGERPRINT` repository secret (the SHA256 fingerprint `ssh-keygen -lf` prints for the box's ECDSA host key, or RSA, then Ed25519, if it has none) and also needs `VM_IP`, `VM_USER`, `VM_KEY` and `PAT_TOKEN`. The container runs with `--restart always`, so the rootless `podman-restart` user service brings it back after a reboot. That needs a one-time setup on the box: `sudo loginctl enable-linger <user>` and `systemctl --user enable --now podman-restart.service`.
+The service is containerized and deployed by a manually triggered GitHub Actions workflow (`.github/workflows/main.yml`, `workflow_dispatch`), which builds the image and runs it with Podman on the edge box, where HAProxy terminates TLS in front of it. The deploy step asks [SIDS](https://github.com/Aditya-0011/SIDS) on the server to start the new image, using a token GitHub creates for that run, so there are no deploy secrets. SIDS checks that `/version` reports the new commit and puts the old container back if it doesn't. To go back to an older version, run the workflow with its full commit in the version field. The container runs with `--restart always`, so the rootless `podman-restart` user service brings it back after a reboot. That needs a one-time setup on the box: `sudo loginctl enable-linger <user>` and `systemctl --user enable --now podman-restart.service`.

@@ -5,9 +5,9 @@ import (
 
 	"gateway/grpc/clients"
 
-	"github.com/Aditya-0011/common/contracts/go/manager"
-	"github.com/Aditya-0011/common/contracts/go/tools"
-	"github.com/Aditya-0011/common/contracts/go/wallet"
+	"github.com/Aditya-0011/infra-common/contracts/go/manager"
+	"github.com/Aditya-0011/infra-common/contracts/go/tools"
+	"github.com/Aditya-0011/infra-common/contracts/go/wallet"
 )
 
 type Service struct {

@@ -4,7 +4,7 @@ import (
 	"context"
 	rpc "gateway/grpc/calls"
 
-	"github.com/Aditya-0011/common/contracts/go/manager"
+	"github.com/Aditya-0011/infra-common/contracts/go/manager"
 	"github.com/gofiber/fiber/v3"
 )
 

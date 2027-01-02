@@ -11,7 +11,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/Aditya-0011/common/contracts/go/tools"
+	"github.com/Aditya-0011/infra-common/contracts/go/tools"
 )
 
 const (

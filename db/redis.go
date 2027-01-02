@@ -26,8 +26,9 @@ func Connect(ctx context.Context, uri string) (*Store, error) {
 
 	opt.PoolSize = 10
 	opt.Protocol = 3
-	opt.MinIdleConns = 2
-	opt.MaxIdleConns = 5
+	opt.PoolFIFO = true
+	opt.MinIdleConns = 5
+	opt.MaxIdleConns = 10
 	opt.ConnMaxIdleTime = 60 * time.Second
 	opt.ConnMaxLifetime = 10 * time.Minute
 	opt.PoolTimeout = 4 * time.Second

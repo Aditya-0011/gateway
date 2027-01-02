@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Aditya-0011/common/contracts/go/auth"
+	"github.com/Aditya-0011/infra-common/contracts/go/auth"
 )
 
 func TestAPIKeyIdentityFromKeepsOnlyManagerAccess(t *testing.T) {

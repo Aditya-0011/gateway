@@ -6,11 +6,11 @@ import (
 
 	"gateway/internal/config"
 
-	"github.com/Aditya-0011/common/contracts/go/auth"
-	"github.com/Aditya-0011/common/contracts/go/grpcx"
-	"github.com/Aditya-0011/common/contracts/go/manager"
-	"github.com/Aditya-0011/common/contracts/go/tools"
-	"github.com/Aditya-0011/common/contracts/go/wallet"
+	"github.com/Aditya-0011/infra-common/contracts/go/auth"
+	"github.com/Aditya-0011/infra-common/contracts/go/manager"
+	"github.com/Aditya-0011/infra-common/contracts/go/tools"
+	"github.com/Aditya-0011/infra-common/contracts/go/wallet"
+	grpcx "github.com/Aditya-0011/infra-common/grpcx/go"
 	"google.golang.org/grpc"
 )
 

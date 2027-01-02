@@ -8,7 +8,7 @@ import (
 
 	"gateway/internal/wire"
 
-	"github.com/Aditya-0011/common/contracts/go/grpcx"
+	grpcx "github.com/Aditya-0011/infra-common/grpcx/go"
 	"github.com/gofiber/fiber/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"

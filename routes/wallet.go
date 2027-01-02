@@ -6,7 +6,7 @@ import (
 	"gateway/middlewares"
 
 	"buf.build/go/protovalidate"
-	"github.com/Aditya-0011/common/contracts/go/wallet"
+	"github.com/Aditya-0011/infra-common/contracts/go/wallet"
 	"github.com/gofiber/fiber/v3"
 )
 

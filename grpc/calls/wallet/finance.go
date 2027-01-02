@@ -5,7 +5,7 @@ import (
 	rpc "gateway/grpc/calls"
 	"mime"
 
-	"github.com/Aditya-0011/common/contracts/go/wallet"
+	"github.com/Aditya-0011/infra-common/contracts/go/wallet"
 	"github.com/gofiber/fiber/v3"
 	"google.golang.org/grpc"
 )

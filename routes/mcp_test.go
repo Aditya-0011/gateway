@@ -17,8 +17,8 @@ import (
 	"gateway/grpc/clients"
 	"gateway/internal/config"
 
-	"github.com/Aditya-0011/common/contracts/go/auth"
-	"github.com/Aditya-0011/common/contracts/go/tools"
+	"github.com/Aditya-0011/infra-common/contracts/go/auth"
+	"github.com/Aditya-0011/infra-common/contracts/go/tools"
 	"github.com/gofiber/fiber/v3"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc"

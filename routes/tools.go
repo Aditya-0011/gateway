@@ -11,7 +11,7 @@ import (
 	"gateway/middlewares"
 
 	"buf.build/go/protovalidate"
-	"github.com/Aditya-0011/common/contracts/go/tools"
+	"github.com/Aditya-0011/infra-common/contracts/go/tools"
 	"github.com/gofiber/fiber/v3"
 )
 

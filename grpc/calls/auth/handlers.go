@@ -13,7 +13,7 @@ import (
 	"gateway/middlewares"
 	"gateway/schema"
 
-	"github.com/Aditya-0011/common/contracts/go/auth"
+	"github.com/Aditya-0011/infra-common/contracts/go/auth"
 	"github.com/bytedance/sonic"
 	"github.com/gofiber/fiber/v3"
 )

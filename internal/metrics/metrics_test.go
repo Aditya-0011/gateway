@@ -125,3 +125,14 @@ func hasLabels(labels []*dto.LabelPair, host, route string) bool {
 	}
 	return h && r
 }
+
+func TestVersionEndpoint(t *testing.T) {
+	for want, set := range map[string]string{"dev": "", "abc123": "abc123"} {
+		t.Setenv("APP_VERSION", set)
+		rec := httptest.NewRecorder()
+		NewServer("127.0.0.1:0").Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/version", nil))
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != `{"version":"`+want+`"}` {
+			t.Fatalf("got %d %s, want version %s", rec.Code, got, want)
+		}
+	}
+}

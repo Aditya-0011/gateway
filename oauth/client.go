@@ -18,7 +18,7 @@ import (
 
 	"gateway/db"
 
-	"github.com/Aditya-0011/common/contracts/go/auth"
+	"github.com/Aditya-0011/infra-common/contracts/go/auth"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
